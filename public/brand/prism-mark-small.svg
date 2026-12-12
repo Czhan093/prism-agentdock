@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="70 70 372 372" role="img" aria-label="Prism AgentDock">
+  <!-- 小尺寸版（32px 及以下）：双色切面。由 make-brand.mjs 生成 -->
+  <polygon points="256,73 124,275 256,309" fill="#8bd0e2"/>
+  <polygon points="256,73 388,275 256,309" fill="#629fc5"/>
+  <polygon points="124,275 256,439 256,309" fill="#74b8d5"/>
+  <polygon points="388,275 256,439 256,309" fill="#5289b2"/>
+</svg>

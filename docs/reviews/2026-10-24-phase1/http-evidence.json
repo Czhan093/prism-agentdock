@@ -1,0 +1,23 @@
+{
+  "twoIndependentConversationsCompleted": true,
+  "repeatedNewTabHandoff": {
+    "firstTarget": "aaf22a70-498d-4c20-a9e2-ef1beb664990",
+    "retryTarget": "d2e61075-f16a-4e5f-b4de-87011b95035c",
+    "sameHandoffId": true,
+    "duplicate": true,
+    "firstTargetMessages": 1,
+    "retryTargetMessages": 0
+  },
+  "longHandoffAtDefaultBudget": {
+    "deliveredCharacters": 16000,
+    "trimmedCount": 1,
+    "mockSawReference": false,
+    "finalStatus": "complete"
+  },
+  "browserRefreshBackendStatus": [
+    {
+      "status": "complete",
+      "characters": 138
+    }
+  ]
+}

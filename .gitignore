@@ -1,0 +1,25 @@
+node_modules/
+.next/
+data/
+*.db
+*.db-*
+.env
+.env.*
+!.env.example
+exports/
+*.log
+next-env.d.ts
+*.tsbuildinfo
+release/
+dist-electron/
+
+# Local portable entry and its private profile; source belongs in Git, binaries in Releases.
+/*.exe
+/user-data/
+/portable-data/
+/runtime-data/
+/backups/
+/portable-test-*/
+/.local/
+secrets.dpapi.json
+打开软件.txt

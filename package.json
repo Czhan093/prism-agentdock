@@ -1,0 +1,89 @@
+{
+  "name": "prism-agentdock",
+  "version": "0.1.0",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "next dev -H 127.0.0.1 -p 3210",
+    "build": "next build",
+    "start": "next start -H 127.0.0.1 -p 3210",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "desktop:prepare": "next build && node scripts/prepare-standalone.mjs",
+    "desktop:dev": "npm run desktop:prepare && electron .",
+    "desktop:pack": "npm run desktop:prepare && electron-builder --win dir --x64",
+    "dist:win": "npm run desktop:prepare && electron-builder --win nsis --x64",
+    "dist:portable": "npm run desktop:prepare && electron-builder --win portable --x64 && node scripts/prepare-portable-entry.mjs",
+    "brand:icons": "node assets/brand/make-brand.mjs && electron scripts/make-icons.cjs"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4.3.3",
+    "@types/node": "^26.6.5",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "electron": "^45.0.0",
+    "electron-builder": "^26.18.0",
+    "lucide-react": "^1.61.0",
+    "next": "^16.5.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1",
+    "server-only": "^0.0.1",
+    "tailwindcss": "^4.3.3",
+    "typescript": "^7.0.2",
+    "vitest": "^5.0.5",
+    "zustand": "^5.0.16"
+  },
+  "main": "electron/main.cjs",
+  "description": "Prism AgentDock：让多个自定义 AI 助手各自工作，由你来串联",
+  "author": "Prism AgentDock",
+  "build": {
+    "appId": "local.agentworkspace.app",
+    "productName": "Prism AgentDock",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "electron/**",
+      "build/icon.png",
+      "build/icon.ico",
+      "package.json"
+    ],
+    "asar": true,
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico",
+      "signExecutable": false
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Prism AgentDock",
+      "deleteAppDataOnUninstall": false,
+      "artifactName": "PrismAgentDock-Setup-${version}-x64.${ext}",
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico"
+    },
+    "portable": {
+      "artifactName": "PrismAgentDock-Portable-${version}-x64.${ext}",
+      "unpackDirName": false
+    },
+    "afterPack": "scripts/after-pack.cjs"
+  }
+}

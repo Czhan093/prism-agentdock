@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8" />
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 40px 48px; width: 1280px; background: #eef1f4; font: 14px "Segoe UI", "Microsoft YaHei UI", sans-serif; color: #2b3340; }
+  h1 { margin: 0; font-size: 24px; font-weight: 600; letter-spacing: .02em; }
+  .sub { margin-top: 4px; color: #6b7480; }
+  .row { display: flex; gap: 24px; margin-top: 24px; }
+  .card { flex: 1; border-radius: 22px; padding: 22px 26px; background: #fff; position: relative; }
+  .dark { background: #20242c; color: #c9ced6; }
+  .label { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: #8a929d; }
+  .stage { height: 300px; display: grid; place-items: center; }
+  .stage img, .stage svg { width: 270px; height: 270px; }
+  .pair { display: flex; gap: 24px; }
+  .pair .stage { height: 230px; } .pair .stage img, .pair .stage svg { width: 200px; height: 200px; }
+  .sizes { display: flex; align-items: flex-end; gap: 40px; margin-top: 18px; }
+  .sizes div { text-align: center; color: #8a929d; font-size: 12px; }
+  .sizes img { display: block; margin: 0 auto 8px; }
+  .word { display: flex; align-items: center; gap: 14px; font-size: 30px; font-weight: 600; letter-spacing: -.01em; }
+  .word span { font-weight: 400; color: #8a929d; }
+  .note li { margin: 6px 0; color: #4b5563; }
+  .tag { position: absolute; top: 18px; right: 22px; font-size: 12px; padding: 3px 10px; border-radius: 99px; background: #eef1f4; color: #6b7480; }
+  .dark .tag { background: #2c313b; color: #9aa1ab; }
+</style>
+<body>
+  <h1>PRISM AGENTDOCK</h1>
+  <div class="sub">Logo 修订稿：棱镜本体 + 右下细高光，竖直居中；32px 及以下使用双色小图标</div>
+
+  <div class="row">
+    <div class="card">
+      <div class="label">对比 · 浅色背景</div>
+      <div class="pair">
+        <div style="flex:1">
+          <div class="stage">
+            <!-- 上一版（近似重绘）：竖直对称、上下约 6:4、仅一条细光谱边 -->
+            <svg viewBox="0 0 512 512">
+              <polygon points="256,40 120,302 256,340" fill="#86ccdc"/><polygon points="256,40 392,302 256,340" fill="#6fa8c8"/>
+              <polygon points="120,302 256,472 256,340" fill="#72b5d1"/><polygon points="392,302 256,472 256,340" fill="#5f97bd"/>
+              <polygon points="256,340 392,302 256,348" fill="#a9a6ef"/>
+            </svg>
+          </div>
+          <div style="text-align:center;color:#8a929d">上一版</div>
+        </div>
+        <div style="flex:1">
+          <div class="stage"><img src="prism-mark.svg" /></div>
+          <div style="text-align:center;color:#2b3340;font-weight:600">修订稿</div>
+        </div>
+      </div>
+    </div>
+    <div class="card dark">
+      <span class="tag">深色背景</span>
+      <div class="label">修订稿 · 深色背景</div>
+      <div class="stage" style="height:262px"><img src="prism-mark.svg" style="width:230px;height:230px" /></div>
+    </div>
+  </div>
+
+  <div class="row">
+    <div class="card" style="flex:1.3">
+      <div class="label">小图标 · 实际尺寸</div>
+      <div class="sizes">
+        <div><img src="prism-mark-small.svg" width="16" height="16" />16 px 双色</div>
+        <div><img src="prism-mark-small.svg" width="24" height="24" />24 px 双色</div>
+        <div><img src="prism-mark-small.svg" width="32" height="32" />32 px 双色</div>
+        <div><img src="prism-mark.svg" width="48" height="48" />48 px</div>
+        <div><img src="prism-mark.svg" width="64" height="64" />64 px</div>
+      </div>
+      <div class="word" style="margin-top:34px"><img src="prism-mark.svg" width="44" height="44" />Prism <span>AgentDock</span></div>
+    </div>
+    <div class="card" style="display:flex;gap:26px;align-items:center">
+      <div>
+        <div class="label">应用图标</div>
+        <img src="prism-app-icon.svg" width="120" height="120" style="margin-top:14px" />
+      </div>
+      <ul class="note"><li>四个切面 + 右下一条细高光，竖直居中</li><li>上下比例约 55:45</li><li>≤32px 用纯色双色版</li></ul>
+    </div>
+  </div>
+</body>
+</html>
