@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type TextareaHTMLAttributes } from "react";
 import { X } from "lucide-react";
+import { useI18n } from "@/lib/i18n";
 
 export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(" ");
 
@@ -54,6 +55,7 @@ export function TextArea({ className, ...p }: TextareaHTMLAttributes<HTMLTextAre
 }
 
 export function Modal({ open, onClose, children, width = "max-w-lg" }: { open: boolean; onClose: () => void; children: ReactNode; width?: string }) {
+  const { t } = useI18n();
   useEffect(() => {
     if (!open) return;
     const k = (e: KeyboardEvent) => e.key === "Escape" && onClose();
@@ -65,7 +67,7 @@ export function Modal({ open, onClose, children, width = "max-w-lg" }: { open: b
     <div className="fixed inset-0 z-50 grid place-items-center p-4">
       <div className="absolute inset-0 bg-black/20 backdrop-blur-[2px] animate-fade" onClick={onClose} />
       <div className={cx("relative w-full rounded-3xl bg-white p-7 shadow-[0_30px_80px_-20px_rgba(0,0,0,0.25)] animate-pop max-h-[88vh] overflow-y-auto", width)}>
-        <IconButton label="关闭" onClick={onClose} className="absolute right-4 top-4">
+        <IconButton label={t("common.close")} onClick={onClose} className="absolute right-4 top-4">
           <X size={16} />
         </IconButton>
         {children}

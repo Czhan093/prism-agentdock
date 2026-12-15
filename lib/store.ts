@@ -1,6 +1,7 @@
 "use client";
 import { create } from "zustand";
 import type { Agent, Conversation, GroupTemplate, McpServerConfig, Memory, Message, ModelConfig, Persona, PersonaTemplate, ProviderConnection, ProviderKind, ToolsSettings } from "@/core/types";
+import { DEFAULT_LOCALE, localeInfo, normalizeLocale, t, type Locale } from "@/core/i18n";
 import { DEFAULT_TOOLS_SETTINGS } from "@/core/tools";
 import { api, rid } from "./api";
 
@@ -12,8 +13,24 @@ export interface Draft {
 export const POLL_MS = 700;
 /** 恢复轮询失败后的退避上限 */
 export const POLL_MAX_MS = 10_000;
-const RETRY_MSG = "与本地服务的连接中断，正在重试…";
-const RECOVER_MSG = "与本地服务的连接中断，正在恢复生成状态…";
+const retryMsg = (locale: Locale) => t(locale, "store.retryMsg");
+const recoverMsg = (locale: Locale) => t(locale, "store.recoverMsg");
+const isRecoveryError = (msg: string | undefined, locale: Locale) =>
+  msg === retryMsg(locale) || msg === recoverMsg(locale);
+function initialLocale(): Locale {
+  if (typeof localStorage === "undefined") return DEFAULT_LOCALE;
+  return normalizeLocale(localStorage.getItem("aw.locale"));
+}
+function applyDocumentLang(locale: Locale) {
+  if (typeof document !== "undefined") {
+    document.documentElement.lang = localeInfo(locale).htmlLang;
+  }
+  if (typeof localStorage !== "undefined") {
+    try {
+      localStorage.setItem("aw.locale", locale);
+    } catch {}
+  }
+}
 // 当前页面正在直接接收流的会话 → 助手消息 ID（用于合并服务端快照时保留本地流内容）
 const liveAssistant = new Map<string, string>();
 const pollers = new Set<string>();
@@ -48,6 +65,7 @@ export interface OnboardingDraft {
 }
 
 interface Bootstrap {
+  locale?: Locale;
   onboarded: boolean;
   onboardingDraft: OnboardingDraft | null;
   workspaceId: string;
@@ -67,6 +85,8 @@ interface Bootstrap {
 
 interface State {
   ready: boolean;
+  locale: Locale;
+  setLocale(locale: Locale): Promise<void>;
   onboarded: boolean;
   onboardingDraft: OnboardingDraft | null;
   workspaceId: string;
@@ -130,7 +150,7 @@ export const useStore = create<State>((set, get) => {
         await get().loadMessages(id);
       } catch {
         if (!get().running[id]) return;
-        if (failures + 1 >= 2) set((s) => ({ errors: { ...s.errors, [id]: RETRY_MSG } }));
+        if (failures + 1 >= 2) set((s) => ({ errors: { ...s.errors, [id]: retryMsg(s.locale) } }));
         schedulePoll(id, failures + 1);
       }
     }, delay);
@@ -138,6 +158,13 @@ export const useStore = create<State>((set, get) => {
 
   return {
   ready: false,
+  locale: initialLocale(),
+  async setLocale(locale) {
+    const next = normalizeLocale(locale);
+    set({ locale: next });
+    applyDocumentLang(next);
+    await api("/api/settings", { method: "POST", body: { locale: next } }).catch(() => {});
+  },
   onboarded: false,
   onboardingDraft: null,
   workspaceId: "",
@@ -180,8 +207,10 @@ export const useStore = create<State>((set, get) => {
     const b = await api<Bootstrap>("/api/bootstrap");
     const open = b.conversations.filter((c) => c.isOpen).sort((a, b) => a.position - b.position);
     const saved = typeof localStorage !== "undefined" ? localStorage.getItem("aw.activeTab") : null;
+    const locale = normalizeLocale(b.locale);
+    applyDocumentLang(locale);
     set({
-      ready: true, onboarded: b.onboarded, onboardingDraft: b.onboardingDraft, workspaceId: b.workspaceId, presets: b.presets,
+      ready: true, locale, onboarded: b.onboarded, onboardingDraft: b.onboardingDraft, workspaceId: b.workspaceId, presets: b.presets,
       providers: b.providers, models: b.models, personas: b.personas, personaTemplates: b.personaTemplates,
       agents: b.agents, conversations: b.conversations,
       groupTemplates: b.groupTemplates ?? [],
@@ -195,8 +224,10 @@ export const useStore = create<State>((set, get) => {
   },
   async refresh() {
     const b = await api<Bootstrap>("/api/bootstrap");
+    const locale = normalizeLocale(b.locale);
+    applyDocumentLang(locale);
     set({
-      onboarded: b.onboarded, onboardingDraft: b.onboardingDraft, providers: b.providers, models: b.models,
+      locale, onboarded: b.onboarded, onboardingDraft: b.onboardingDraft, providers: b.providers, models: b.models,
       personas: b.personas, personaTemplates: b.personaTemplates, agents: b.agents, conversations: b.conversations,
       groupTemplates: b.groupTemplates ?? [],
       utilityModelConfigId: b.utilityModelConfigId ?? null,
@@ -222,7 +253,7 @@ export const useStore = create<State>((set, get) => {
     if (streaming && !liveId) {
       set((s) => ({
         running: { ...s.running, [id]: streaming.runId! },
-        errors: s.errors[id] === RETRY_MSG || s.errors[id] === RECOVER_MSG ? { ...s.errors, [id]: undefined } : s.errors,
+        errors: isRecoveryError(s.errors[id], s.locale) ? { ...s.errors, [id]: undefined } : s.errors,
       }));
       schedulePoll(id, 0);
     } else if (!streaming && !liveId && get().running[id]) {
@@ -269,7 +300,7 @@ export const useStore = create<State>((set, get) => {
           ...(opts.speakerAgentIds !== undefined ? { speakerAgentIds: opts.speakerAgentIds } : {}),
         }),
       });
-      if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error ?? "发送失败");
+      if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error ?? t(get().locale, "store.sendFailed"));
       const reader = res.body!.getReader();
       const dec = new TextDecoder();
       let buf = "";
@@ -325,7 +356,7 @@ export const useStore = create<State>((set, get) => {
           }
         }
       }
-      if (started && confirmedRunId && !finished) throw new Error(RECOVER_MSG);
+      if (started && confirmedRunId && !finished) throw new Error(recoverMsg(get().locale));
     } catch (e) {
       set((s) => ({ errors: { ...s.errors, [conversationId]: e instanceof Error ? e.message : String(e) } }));
       // 服务端未接收：恢复提交时的草稿，与期间新写的内容合并
@@ -337,7 +368,7 @@ export const useStore = create<State>((set, get) => {
       set((s) => ({
         running: { ...s.running, [conversationId]: keepRun },
         relayProgress: { ...s.relayProgress, [conversationId]: undefined },
-        errors: keepRun ? { ...s.errors, [conversationId]: RECOVER_MSG } : s.errors,
+        errors: keepRun ? { ...s.errors, [conversationId]: recoverMsg(s.locale) } : s.errors,
         conversations: s.conversations.map((c) => (c.id === conversationId ? { ...c, updatedAt: new Date().toISOString() } : c)),
       }));
     }
@@ -368,7 +399,7 @@ export const useStore = create<State>((set, get) => {
         headers: { "content-type": "application/json", "x-aw-client": "1" },
         body: JSON.stringify({ clientRequestId: rid(), ...opts }),
       });
-      if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error ?? "推进失败");
+      if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error ?? t(get().locale, "store.groupTurnFailed"));
       const reader = res.body!.getReader();
       const dec = new TextDecoder();
       let buf = "";
@@ -413,7 +444,7 @@ export const useStore = create<State>((set, get) => {
           }
         }
       }
-      if (started && confirmedRunId && !finished) throw new Error(RECOVER_MSG);
+      if (started && confirmedRunId && !finished) throw new Error(recoverMsg(get().locale));
     } catch (e) {
       set((s) => ({ errors: { ...s.errors, [conversationId]: e instanceof Error ? e.message : String(e) } }));
     } finally {
@@ -422,7 +453,7 @@ export const useStore = create<State>((set, get) => {
       set((s) => ({
         running: { ...s.running, [conversationId]: keepRun },
         relayProgress: { ...s.relayProgress, [conversationId]: undefined },
-        errors: keepRun ? { ...s.errors, [conversationId]: RECOVER_MSG } : s.errors,
+        errors: keepRun ? { ...s.errors, [conversationId]: recoverMsg(s.locale) } : s.errors,
         conversations: s.conversations.map((c) => (c.id === conversationId ? { ...c, updatedAt: new Date().toISOString() } : c)),
       }));
     }

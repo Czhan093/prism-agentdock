@@ -4,6 +4,7 @@ import { Check, CloudDownload, Loader2, Pencil, Plus, Search, Trash2, X } from "
 import type { ModelConfig, ParamSupport, ProviderConnection } from "@/core/types";
 import { api } from "@/lib/api";
 import { useStore } from "@/lib/store";
+import { useI18n } from "@/lib/i18n";
 import { requiresKnownApiKey } from "@/core/connection-presets";
 import { useEditDraft } from "@/lib/useEditDraft";
 import { loadRemoteModels } from "@/lib/onboarding";
@@ -11,22 +12,18 @@ import { KINDS, ProviderFields, emptyProviderDraft, providerDraftOf, saveProvide
 import { TemperatureSupport } from "./Onboarding";
 import { Button, Dot, Field, IconButton, Input, cx } from "./ui";
 
-const SUPPORT_LABEL: Record<ParamSupport, string> = { supported: "支持", unsupported: "不支持", unknown: "未知" };
-
 /** 按提供商能力获取模型列表；失败与“成功但为空”分别提示 */
 export function RemoteModelList({ provider, onPick, selected, existing, autoLoad }: { provider: ProviderConnection; onPick: (id: string, name: string) => void; selected?: string; existing?: Set<string>; autoLoad?: boolean }) {
+  const { t } = useI18n();
   const [state, setState] = useState<{ status: "idle" | "loading" | "ok" | "error"; models: { id: string; name: string }[]; error?: string }>({ status: "idle", models: [] });
   const [q, setQ] = useState("");
-  // 自动填入要看响应到达时的输入，而不是发起请求时的：用 ref 读取最新值
   const latestSelected = useRef(selected);
   useEffect(() => {
     latestSelected.current = selected;
   }, [selected]);
-  // 只采用最近一次请求的结果：切换连接、离开页面或重复点击后，较早的响应不再生效
   const requestSeq = useRef(0);
   useEffect(() => {
     setState({ status: "idle", models: [] });
-    // 首次配置时自动读取模型列表（只读取列表，不产生生成费用）；只有一个模型且还没填写时直接选中
     if (autoLoad) void load(true);
     return () => {
       requestSeq.current++;
@@ -54,19 +51,19 @@ export function RemoteModelList({ provider, onPick, selected, existing, autoLoad
       <div className="flex items-center gap-3">
         <Button variant="ghost" onClick={() => void load()} disabled={state.status === "loading"} className="-ml-3.5">
           {state.status === "loading" ? <Loader2 size={14} className="animate-spin" /> : <CloudDownload size={14} />}
-          获取模型列表
+          {t("models.fetchList")}
         </Button>
         {state.status === "ok" && state.models.length > 0 && (
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="筛选…" className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-faint" />
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("models.filterPlaceholder")} className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-faint" />
         )}
       </div>
       {state.status === "error" && (
         <p role="alert" className="mt-2 text-sm text-red-600 animate-fade">
-          获取失败：{state.error}。仍可在下方手动填写模型 ID。
+          {t("models.fetchFailed", { err: state.error ?? "" })}
         </p>
       )}
       {state.status === "ok" && state.models.length === 0 && (
-        <p className="mt-2 text-sm text-amber-600 animate-fade">连接成功，但提供商返回的模型列表为空。请手动填写模型 ID。</p>
+        <p className="mt-2 text-sm text-amber-600 animate-fade">{t("models.emptyRemote")}</p>
       )}
       {state.status === "ok" && state.models.length > 0 && (
         <div className="-mx-2 mt-2 max-h-52 overflow-y-auto animate-fade">
@@ -82,11 +79,11 @@ export function RemoteModelList({ provider, onPick, selected, existing, autoLoad
               >
                 <span className="min-w-0 flex-1 truncate font-mono">{m.id}</span>
                 {m.name !== m.id && <span className="truncate text-xs text-muted">{m.name}</span>}
-                {added ? <span className="text-xs text-faint">已添加</span> : selected === m.id ? <Check size={13} /> : null}
+                {added ? <span className="text-xs text-faint">{t("models.addedTag")}</span> : selected === m.id ? <Check size={13} /> : null}
               </button>
             );
           })}
-          {shown.length === 0 && <p className="px-2 py-2 text-xs text-faint">没有匹配的模型</p>}
+          {shown.length === 0 && <p className="px-2 py-2 text-xs text-faint">{t("models.noMatchingModels")}</p>}
         </div>
       )}
     </div>
@@ -95,6 +92,7 @@ export function RemoteModelList({ provider, onPick, selected, existing, autoLoad
 
 export function ModelsPage() {
   const { providers, refresh } = useStore();
+  const { t } = useI18n();
   const connections = providers.filter((p) => p.kind !== "mock");
   const demos = providers.filter((p) => p.kind === "mock");
   const defaultSelection = connections[0]?.id ?? "new";
@@ -108,9 +106,9 @@ export function ModelsPage() {
     <div className="flex h-full">
       <aside className="flex w-72 shrink-0 flex-col px-3 pt-6">
         <div className="mb-3 flex items-center justify-between px-2">
-          <h2 className="text-[15px] font-semibold tracking-tight">API 连接</h2>
+          <h2 className="text-[15px] font-semibold tracking-tight">{t("models.apiConnections")}</h2>
           <Button variant="quiet" onClick={() => setSelected("new")}>
-            <Plus size={14} /> 新增
+            <Plus size={14} /> {t("models.addBtn")}
           </Button>
         </div>
         <div className="flex-1 space-y-0.5 overflow-y-auto pb-4">
@@ -129,12 +127,12 @@ export function ModelsPage() {
           ))}
           {selected === "new" && (
             <div className="flex items-center gap-3 rounded-2xl bg-white px-3 py-2.5 text-sm font-medium shadow-[0_1px_3px_rgba(0,0,0,0.06)]">
-              <Plus size={14} className="text-muted" /> 新连接
+              <Plus size={14} className="text-muted" /> {t("models.newConnectionItem")}
             </div>
           )}
           {demos.length > 0 && (
             <div className="mt-4 space-y-0.5 border-t border-line pt-3">
-              <p className="px-3 pb-1 text-xs text-muted">离线演示</p>
+              <p className="px-3 pb-1 text-xs text-muted">{t("models.offlineDemoSection")}</p>
               {demos.map((p) => (
                 <button
                   key={p.id}
@@ -177,7 +175,7 @@ export function ModelsPage() {
 
 function ProviderEditor({ provider, onSaved, onDeleted }: { provider: ProviderConnection | null; onSaved: (p: ProviderConnection) => void; onDeleted: () => void }) {
   const showToast = useStore((s) => s.showToast);
-  // 未保存的修改按连接保存在内存中（含尚未保存的 API Key，只在内存，不写入任何存储），切换后返回仍在
+  const { t } = useI18n();
   const base = useMemo<ProviderDraft>(() => (provider ? providerDraftOf(provider) : emptyProviderDraft()), [provider]);
   const ed = useEditDraft<ProviderDraft>(`provider:${provider?.id ?? "new"}`, base);
   const draft = ed.value;
@@ -192,8 +190,8 @@ function ProviderEditor({ provider, onSaved, onDeleted }: { provider: ProviderCo
     setErr("");
     try {
       const p = await saveProvider(draft, provider);
-      ed.clear(); // 密钥已交给本机服务内存，编辑草稿不再保留
-      showToast(provider ? "连接已保存" : "连接已创建");
+      ed.clear();
+      showToast(provider ? t("models.connSaved") : t("models.connCreated"));
       onSaved(p);
     } catch (e) {
       setErr((e as Error).message);
@@ -203,12 +201,12 @@ function ProviderEditor({ provider, onSaved, onDeleted }: { provider: ProviderCo
   }
   async function testConn() {
     if (!provider) return;
-    setTest({ ok: true, msg: "测试中…" });
+    setTest({ ok: true, msg: t("models.testing") });
     try {
       const r = await api<{ models: unknown[] }>(`/api/providers/${provider.id}/remote-models`);
-      setTest({ ok: true, msg: r.models.length ? `连接正常，提供商返回 ${r.models.length} 个模型` : "连接正常，但模型列表为空" });
+      setTest({ ok: true, msg: r.models.length ? t("models.testOkCount", { count: r.models.length }) : t("models.testOkEmpty") });
     } catch (e) {
-      setTest({ ok: false, msg: `${(e as Error).message}（部分自定义模型服务不提供模型列表，可直接添加模型后在聊天中验证）` });
+      setTest({ ok: false, msg: t("models.testFailHint", { err: (e as Error).message }) });
     }
   }
   async function remove() {
@@ -227,20 +225,20 @@ function ProviderEditor({ provider, onSaved, onDeleted }: { provider: ProviderCo
     <div>
       <div className="mb-8 flex items-start justify-between gap-4">
         <div className="min-w-0">
-          <h1 className="truncate text-2xl font-semibold tracking-tight">{provider ? provider.name : "新建 API 连接"}</h1>
-          <p className="mt-1 truncate text-sm text-muted">{provider ? (provider.kind === "mock" ? "离线演示" : provider.baseUrl) : "选择服务商并填写连接信息"}</p>
+          <h1 className="truncate text-2xl font-semibold tracking-tight">{provider ? provider.name : t("models.newConnTitle")}</h1>
+          <p className="mt-1 truncate text-sm text-muted">{provider ? (provider.kind === "mock" ? t("models.offlineDemoSection") : provider.baseUrl) : t("models.newConnSubtitle")}</p>
         </div>
         {provider && (
           <Button variant="danger" onClick={remove} onMouseLeave={() => setArmed(false)}>
-            <Trash2 size={14} /> {armed ? "确认删除？" : "删除"}
+            <Trash2 size={14} /> {armed ? t("common.confirmDelete") : t("common.delete")}
           </Button>
         )}
       </div>
       {ed.dirty && provider && (
         <div className="-mt-2 mb-6 flex flex-wrap items-center gap-x-3 rounded-2xl bg-amber-50 px-4 py-2.5 text-[13px] text-amber-800 animate-fade">
-          <span>有未保存的修改。</span>
+          <span>{t("common.unsavedNotice")}</span>
           <button className="press rounded-full bg-white px-3 py-0.5 font-medium ring-1 ring-amber-300 hover:ring-amber-500 cursor-pointer" onClick={ed.discard}>
-            放弃修改
+            {t("common.discardChanges")}
           </button>
         </div>
       )}
@@ -249,22 +247,23 @@ function ProviderEditor({ provider, onSaved, onDeleted }: { provider: ProviderCo
       <div className="mt-8 flex flex-wrap items-center gap-2">
         <Button variant="primary" onClick={save} disabled={busy}>
           {busy && <Loader2 size={15} className="animate-spin" />}
-          {provider ? "保存" : "创建连接"}
+          {provider ? t("common.save") : t("models.createConnBtn")}
         </Button>
         {provider && (
           <Button variant="ghost" onClick={testConn}>
-            测试连接
+            {t("models.testConnBtn")}
           </Button>
         )}
         {test && <span className={cx("text-sm", test.ok ? "text-muted" : "text-red-600")}>{test.msg}</span>}
       </div>
-      {provider && <p className="mt-3 text-xs text-faint">测试连接只读取模型列表，不产生生成费用。本版本暂不支持多 Key 轮换、代理和自定义请求头。</p>}
+      {provider && <p className="mt-3 text-xs text-faint">{t("models.testConnNote")}</p>}
     </div>
   );
 }
 
 function ModelList({ provider }: { provider: ProviderConnection }) {
   const { models, refresh, showToast } = useStore();
+  const { t } = useI18n();
   const mine = models.filter((m) => m.providerId === provider.id);
   const [q, setQ] = useState("");
   const [adding, setAdding] = useState(false);
@@ -276,12 +275,15 @@ function ModelList({ provider }: { provider: ProviderConnection }) {
   const existing = useMemo(() => new Set(mine.map((m) => m.modelId)), [mine]);
   const shown = mine.filter((m) => !q || m.modelId.toLowerCase().includes(q.toLowerCase()) || m.displayName.toLowerCase().includes(q.toLowerCase()));
 
+  const supportLabel = (s: ParamSupport) =>
+    s === "supported" ? t("common.supported") : s === "unsupported" ? t("common.unsupported") : t("common.unknown");
+
   async function add(modelId: string, displayName?: string) {
     setErr("");
     try {
       const r = await api<{ model: ModelConfig; existed: boolean }>("/api/models", { body: { providerId: provider.id, modelId, displayName, temperature: newTemp } });
       await refresh();
-      showToast(r.existed ? `「${r.model.displayName}」已存在` : `已添加「${r.model.displayName}」`);
+      showToast(r.existed ? t("models.existedToast", { name: r.model.displayName }) : t("models.addedToast", { name: r.model.displayName }));
       setNewId("");
       setNewName("");
     } catch (e) {
@@ -297,10 +299,10 @@ function ModelList({ provider }: { provider: ProviderConnection }) {
     <div className="mt-14">
       <div className="mb-4 flex items-center justify-between gap-4">
         <h2 className="text-lg font-semibold tracking-tight">
-          模型 <span className="ml-1 text-sm font-normal text-faint">{mine.length}</span>
+          {t("models.heading")} <span className="ml-1 text-sm font-normal text-faint">{mine.length}</span>
         </h2>
         <Button variant="ghost" onClick={() => setAdding((v) => !v)}>
-          {adding ? <X size={14} /> : <Plus size={14} />} {adding ? "收起" : "添加模型"}
+          {adding ? <X size={14} /> : <Plus size={14} />} {adding ? t("models.collapse") : t("models.addModelBtn")}
         </Button>
       </div>
 
@@ -309,20 +311,20 @@ function ModelList({ provider }: { provider: ProviderConnection }) {
           <RemoteModelList provider={provider} existing={existing} onPick={(id, name) => add(id, name !== id ? name : undefined)} />
           <div className="flex items-end gap-4">
             <div className="flex-1">
-              <Field label="手动添加：模型 ID">
-                <Input placeholder="例如 gpt-4o-mini" value={newId} onChange={(e) => setNewId(e.target.value)} onKeyDown={(e) => e.key === "Enter" && newId.trim() && add(newId, newName)} />
+              <Field label={t("models.manualModelId")}>
+                <Input placeholder={t("onboarding.modelIdPlaceholder")} value={newId} onChange={(e) => setNewId(e.target.value)} onKeyDown={(e) => e.key === "Enter" && newId.trim() && add(newId, newName)} />
               </Field>
             </div>
             <div className="w-44">
-              <Field label="显示名称（可选）">
+              <Field label={t("onboarding.displayNameOptional")}>
                 <Input value={newName} onChange={(e) => setNewName(e.target.value)} />
               </Field>
             </div>
             <Button variant="ghost" disabled={!newId.trim()} onClick={() => add(newId, newName)}>
-              添加
+              {t("common.add")}
             </Button>
           </div>
-          <Field label="新添加模型的温度参数" hint="未知或不支持的参数不会出现在助手设置中，也不会发送。">
+          <Field label={t("models.newModelTemp")} hint={t("models.newModelTempHint")}>
             <div className="pt-1">
               <TemperatureSupport value={newTemp} onChange={setNewTemp} />
             </div>
@@ -334,10 +336,10 @@ function ModelList({ provider }: { provider: ProviderConnection }) {
       {mine.length > 3 && (
         <div className="mb-3 flex items-center gap-2 text-muted">
           <Search size={14} />
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="搜索模型…" className="flex-1 bg-transparent text-sm text-ink outline-none placeholder:text-faint" />
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("models.searchModels")} className="flex-1 bg-transparent text-sm text-ink outline-none placeholder:text-faint" />
         </div>
       )}
-      {mine.length === 0 && <p className="text-sm text-faint">这个连接下还没有模型。点击“添加模型”从列表获取或手动填写。</p>}
+      {mine.length === 0 && <p className="text-sm text-faint">{t("models.emptyModels")}</p>}
       <div className="-mx-3">
         {shown.map((m) =>
           editing === m.id ? (
@@ -347,13 +349,13 @@ function ModelList({ provider }: { provider: ProviderConnection }) {
               <div className="min-w-0 flex-1">
                 <div className="truncate text-sm font-medium">{m.displayName}</div>
                 <div className="truncate text-xs text-muted">
-                  <span className="font-mono">{m.modelId}</span> · 温度：{SUPPORT_LABEL[m.params.temperature]}
+                  <span className="font-mono">{m.modelId}</span> · {t("models.tempInline", { status: supportLabel(m.params.temperature) })}
                 </div>
               </div>
-              <IconButton label="编辑" className="opacity-45 group-hover:opacity-100 focus-visible:opacity-100" onClick={() => setEditing(m.id)}>
+              <IconButton label={t("common.edit")} className="opacity-45 group-hover:opacity-100 focus-visible:opacity-100" onClick={() => setEditing(m.id)}>
                 <Pencil size={13} />
               </IconButton>
-              <Toggle on={m.enabled} onChange={() => toggle(m)} label={m.enabled ? "停用：新助手不能再选这个模型；已有助手和对话不受影响" : "启用：允许新助手选择这个模型"} />
+              <Toggle on={m.enabled} onChange={() => toggle(m)} label={m.enabled ? t("models.disableTip") : t("models.enableTip")} />
             </div>
           )
         )}
@@ -364,6 +366,7 @@ function ModelList({ provider }: { provider: ProviderConnection }) {
 
 function ModelEditRow({ m, onDone }: { m: ModelConfig; onDone: () => void }) {
   const refresh = useStore((s) => s.refresh);
+  const { t } = useI18n();
   const [name, setName] = useState(m.displayName);
   const [temp, setTemp] = useState<ParamSupport>(m.params.temperature);
   const [err, setErr] = useState("");
@@ -379,10 +382,10 @@ function ModelEditRow({ m, onDone }: { m: ModelConfig; onDone: () => void }) {
   return (
     <div className="space-y-4 rounded-2xl bg-white px-3 py-4 shadow-[0_1px_3px_rgba(0,0,0,0.06)] animate-fade">
       <div className="font-mono text-xs text-muted">{m.modelId}</div>
-      <Field label="显示名称">
+      <Field label={t("models.displayName")}>
         <Input autoFocus value={name} onChange={(e) => setName(e.target.value)} />
       </Field>
-      <Field label="温度参数">
+      <Field label={t("onboarding.temperature")}>
         <div className="pt-1">
           <TemperatureSupport value={temp} onChange={setTemp} />
         </div>
@@ -390,10 +393,10 @@ function ModelEditRow({ m, onDone }: { m: ModelConfig; onDone: () => void }) {
       {err && <p className="text-sm text-red-600">{err}</p>}
       <div className="flex gap-2">
         <Button variant="ghost" onClick={save}>
-          保存
+          {t("common.save")}
         </Button>
         <Button variant="quiet" onClick={onDone}>
-          取消
+          {t("common.cancel")}
         </Button>
       </div>
     </div>

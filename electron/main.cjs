@@ -45,7 +45,7 @@ if (installedDir) app.setPath("userData", installedDir);
 // 单实例：第二次启动只聚焦已有窗口，不再打开同一数据库
 if (profileError) {
   app.whenReady().then(() => {
-    dialog.showErrorBox("无法创建便携版数据目录", `请把程序放在可写的文件夹中，然后重试。\n${profileError.message}`);
+    dialog.showErrorBox("Unable to create portable data directory", `Please place the app in a writable folder and try again.\n${profileError.message}`);
     app.quit();
   });
 } else if (!app.requestSingleInstanceLock()) {
@@ -220,7 +220,7 @@ async function startServer() {
     log(`server exit ${code}`);
     server = null;
     if (!quitting && win) {
-      dialog.showMessageBox(win, { type: "error", message: "本地服务已停止", detail: "已获得的内容已保存。点击确定重新启动应用。" }).then(() => {
+      dialog.showMessageBox(win, { type: "error", message: "Local service stopped", detail: "Your existing content has been saved. Click OK to relaunch Prism AgentDock." }).then(() => {
         app.relaunch();
         app.exit(0);
       });
@@ -303,29 +303,29 @@ function createTray() {
   tray.setToolTip("Prism AgentDock");
   tray.setContextMenu(
     Menu.buildFromTemplate([
-      { label: "打开 Prism AgentDock", click: showWindow },
+      { label: "Open Prism AgentDock", click: showWindow },
       { type: "separator" },
-      { label: "退出", click: () => app.quit() },
+      { label: "Quit", click: () => app.quit() },
     ])
   );
   tray.on("click", showWindow);
   tray.on("double-click", showWindow);
 }
 
-/** 第一次隐藏到托盘时提示一次（记录在 userData，之后不再提示） */
+/** Show a one-time notification the first time the window minimizes to tray */
 function trayHintOnce() {
   const flag = path.join(app.getPath("userData"), "tray-hint-shown");
   if (fs.existsSync(flag) || !tray) return;
   try {
     fs.writeFileSync(flag, new Date().toISOString());
   } catch {}
-  tray.displayBalloon({ iconType: "info", title: "Prism AgentDock 仍在后台运行", content: "点击任务栏右下角的图标重新打开；右键图标选择“退出”可完全关闭。" });
+  tray.displayBalloon({ iconType: "info", title: "Prism AgentDock is still running", content: "Click the tray icon to reopen the window, or right-click and choose Quit to exit." });
 }
 
 async function start() {
   createTray();
   createWindow();
-  await win.loadURL(loadingPage("正在启动…"));
+  await win.loadURL(loadingPage("Starting…"));
   for (;;) {
     try {
       await startServer();
@@ -335,10 +335,10 @@ async function start() {
       if (server) server.kill();
       const r = await dialog.showMessageBox(win, {
         type: "error",
-        buttons: ["重试", "退出"],
+        buttons: ["Retry", "Quit"],
         defaultId: 0,
-        message: "Prism AgentDock 启动失败",
-        detail: `${e.message}\n日志：${path.join(app.getPath("userData"), "logs", "desktop.log")}`,
+        message: "Prism AgentDock failed to start",
+        detail: `${e.message}\nLog: ${path.join(app.getPath("userData"), "logs", "desktop.log")}`,
       });
       if (r.response !== 0) return app.quit();
     }

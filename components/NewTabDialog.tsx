@@ -4,12 +4,14 @@ import { ArrowDown, ArrowUp, Bookmark, Check, Plus, Trash2, Users } from "lucide
 import type { Agent, Conversation, GroupTemplate } from "@/core/types";
 import { api } from "@/lib/api";
 import { useStore } from "@/lib/store";
-import { personaLengthError, DEFAULT_PERSONA_KEY } from "@/core/personas";
+import { useI18n } from "@/lib/i18n";
+import { personaLengthError } from "@/core/personas";
 import { AssistantFields, assistantDraftOf, saveAssistant, type AssistantDraft } from "./config";
 import { Avatar, Button, Field, Input, Modal, Segmented, TextArea, cx } from "./ui";
 
 export function AgentPicker({ value, onChange, onCreate }: { value: string; onChange: (id: string) => void; onCreate?: () => void }) {
   const agents = useStore((s) => s.agents);
+  const { t } = useI18n();
   return (
     <div className="-mx-2 space-y-0.5">
       {agents.map((a) => (
@@ -32,7 +34,7 @@ export function AgentPicker({ value, onChange, onCreate }: { value: string; onCh
           <span className="grid size-[30px] place-items-center rounded-full border border-dashed border-faint">
             <Plus size={14} />
           </span>
-          新建助手
+          {t("newTab.newAssistant")}
         </button>
       )}
     </div>
@@ -40,9 +42,10 @@ export function AgentPicker({ value, onChange, onCreate }: { value: string; onCh
 }
 
 export function NewTabDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { agents, models, personaTemplates, groupTemplates, openTab, refresh, showToast } = useStore();
+  const { agents, models, groupTemplates, openTab, refresh, showToast } = useStore();
+  const { t, defaultPersona } = useI18n();
   const [mode, setMode] = useState<"direct" | "group">("direct");
-  const [aDraft, setADraft] = useState<AssistantDraft>(() => assistantDraftOf(null, models, personaTemplates.find((t) => t.key === DEFAULT_PERSONA_KEY)?.text));
+  const [aDraft, setADraft] = useState<AssistantDraft>(() => assistantDraftOf(null, models, defaultPersona.text));
   const [agentId, setAgentId] = useState("");
   const [groupAgentIds, setGroupAgentIds] = useState<string[]>([]);
   const [groupGoal, setGroupGoal] = useState("");
@@ -57,10 +60,11 @@ export function NewTabDialog({ open, onClose }: { open: boolean; onClose: () => 
       setGroupGoal("");
       setErr("");
       setCreating(false);
+      setADraft(assistantDraftOf(null, models, defaultPersona.text));
       setAgentId((id) => (agents.some((a) => a.id === id) ? id : (agents[0]?.id ?? "")));
       setGroupAgentIds(agents.slice(0, 2).map((a) => a.id));
     }
-  }, [open, agents]);
+  }, [open, agents, models, defaultPersona.text]);
 
   function toggleGroupAgent(id: string) {
     setGroupAgentIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
@@ -80,13 +84,13 @@ export function NewTabDialog({ open, onClose }: { open: boolean; onClose: () => 
     setErr("");
     try {
       const validIds = tpl.agentIds.filter((id) => agents.some((a) => a.id === id));
-      if (validIds.length < 2) throw new Error("该模板里的有效助手不足 2 位，请重新选择成员");
+      if (validIds.length < 2) throw new Error(t("newTab.templateTooFew"));
       const c = await api<Conversation>("/api/conversations", {
         body: { kind: "group", agentIds: validIds, title: tpl.name, groupGoal: tpl.goal },
       });
       openTab(c);
       onClose();
-      showToast(`已按小组模板「${tpl.name}」拉起群聊`);
+      showToast(t("newTab.templateLaunched", { name: tpl.name }));
     } catch (e) {
       setErr((e as Error).message);
     }
@@ -95,7 +99,7 @@ export function NewTabDialog({ open, onClose }: { open: boolean; onClose: () => 
   async function removeTemplate(tpl: GroupTemplate) {
     await api(`/api/group-templates/${tpl.id}`, { method: "DELETE" });
     await refresh();
-    showToast(`已删除小组模板「${tpl.name}」`);
+    showToast(t("newTab.templateDeleted", { name: tpl.name }));
   }
 
   async function create() {
@@ -121,11 +125,11 @@ export function NewTabDialog({ open, onClose }: { open: boolean; onClose: () => 
     <Modal open={open} onClose={onClose}>
       {creating ? (
         <div className="animate-fade">
-          <h3 className="mb-6 text-xl font-semibold tracking-tight">新建助手</h3>
+          <h3 className="mb-6 text-xl font-semibold tracking-tight">{t("newTab.newAssistant")}</h3>
           <AssistantFields value={aDraft} onChange={setADraft} />
           {err && <p className="mt-4 text-sm text-red-600">{err}</p>}
           <div className="mt-8 flex justify-end gap-2">
-            <Button onClick={() => setCreating(false)}>返回</Button>
+            <Button onClick={() => setCreating(false)}>{t("common.back")}</Button>
             <Button
               variant="primary"
               disabled={!aDraft.name.trim() || !aDraft.modelConfigId || !!personaLengthError(aDraft.persona.text)}
@@ -142,14 +146,14 @@ export function NewTabDialog({ open, onClose }: { open: boolean; onClose: () => 
                 }
               }}
             >
-              创建并选择
+              {t("newTab.createAndSelect")}
             </Button>
           </div>
         </div>
       ) : (
         <div className="animate-fade">
           <div className="flex items-center justify-between gap-3">
-            <h3 className="text-xl font-semibold tracking-tight">{mode === "group" ? "新建协作群聊" : "新建对话"}</h3>
+            <h3 className="text-xl font-semibold tracking-tight">{mode === "group" ? t("newTab.newGroupTitle") : t("newTab.newChatTitle")}</h3>
             <Segmented
               value={mode}
               onChange={(v) => {
@@ -157,21 +161,19 @@ export function NewTabDialog({ open, onClose }: { open: boolean; onClose: () => 
                 setErr("");
               }}
               options={[
-                { value: "direct", label: "单人对话" },
-                { value: "group", label: "协作群聊" },
+                { value: "direct", label: t("newTab.modeDirect") },
+                { value: "group", label: t("newTab.modeGroup") },
               ]}
             />
           </div>
           <p className="mt-1.5 text-sm text-muted">
-            {mode === "group"
-              ? "把多位不同性格的助手拉进同一个群，在你的指导和监督下互相讨论、推进工作。"
-              : "每个对话独立保存历史，会以 Tab 的形式打开在顶部。"}
+            {mode === "group" ? t("newTab.groupSubtitle") : t("newTab.directSubtitle")}
           </p>
           <div className="mt-6 space-y-6">
             {mode === "group" && groupTemplates.length > 0 && (
               <div>
                 <div className="mb-2 flex items-center gap-1.5 text-[13px] font-medium text-muted">
-                  <Bookmark size={13} /> 常用协作小组模板（一键拉起）
+                  <Bookmark size={13} /> {t("newTab.savedTemplates")}
                 </div>
                 <div className="space-y-1.5">
                   {groupTemplates.map((tpl) => {
@@ -193,11 +195,11 @@ export function NewTabDialog({ open, onClose }: { open: boolean; onClose: () => 
                           </div>
                         </div>
                         <Button variant="primary" className="h-7 shrink-0 px-3 text-xs" disabled={members.length < 2} onClick={() => void launchTemplate(tpl)}>
-                          一键开群
+                          {t("newTab.launchGroup")}
                         </Button>
                         <button
                           type="button"
-                          aria-label="删除模板"
+                          aria-label={t("newTab.deleteTemplate")}
                           onClick={() => void removeTemplate(tpl)}
                           className="text-faint hover:text-red-600 cursor-pointer"
                         >
@@ -209,10 +211,10 @@ export function NewTabDialog({ open, onClose }: { open: boolean; onClose: () => 
                 </div>
               </div>
             )}
-            <Field label="名称">
+            <Field label={t("config.name")}>
               <Input
                 autoFocus
-                placeholder={mode === "group" ? "例如：产品方案协作群" : agent ? `和 ${agent.name} 的对话` : "Tab 名称"}
+                placeholder={mode === "group" ? t("newTab.titlePlaceholderGroup") : agent ? t("onboarding.chatWithTitle", { name: agent.name }) : t("newTab.titlePlaceholderDefault")}
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 onKeyDown={(e) => e.key === "Enter" && canCreate && create()}
@@ -220,18 +222,18 @@ export function NewTabDialog({ open, onClose }: { open: boolean; onClose: () => 
             </Field>
             {mode === "group" ? (
               <>
-                <Field label="协作目标与工作方式（可选）" hint="告诉群里的助手大家要一起完成什么、如何分工配合。进入群聊后随时可修改。">
+                <Field label={t("newTab.groupGoalLabel")} hint={t("newTab.groupGoalHint")}>
                   <TextArea
                     className="min-h-20 text-[13px]"
-                    placeholder="例如：先由研究员梳理要点，再由设计师提出方案，最后由评审员挑刺并收敛结论；每人发言简明聚焦。"
+                    placeholder={t("newTab.groupGoalPlaceholder")}
                     value={groupGoal}
                     onChange={(e) => setGroupGoal(e.target.value)}
                   />
                 </Field>
                 <div>
                   <div className="mb-2 flex items-center justify-between">
-                    <span className="text-[13px] font-medium text-muted">选择参与助手（至少 2 位，数字为按序讨论时的发言顺序）</span>
-                    <span className="text-xs text-faint">已选 {groupAgentIds.length} 位</span>
+                    <span className="text-[13px] font-medium text-muted">{t("newTab.pickMembersLabel")}</span>
+                    <span className="text-xs text-faint">{t("newTab.selectedCount", { count: groupAgentIds.length })}</span>
                   </div>
                   <div className="-mx-2 max-h-56 space-y-0.5 overflow-y-auto">
                     {agents.map((a) => {
@@ -261,7 +263,7 @@ export function NewTabDialog({ open, onClose }: { open: boolean; onClose: () => 
                             <span className="flex shrink-0 items-center gap-0.5">
                               <button
                                 type="button"
-                                aria-label="上移发言顺序"
+                                aria-label={t("newTab.moveUp")}
                                 disabled={orderIdx === 0}
                                 onClick={() => moveGroupAgent(a.id, -1)}
                                 className="rounded-lg p-1 text-muted hover:bg-white hover:text-ink disabled:opacity-25 cursor-pointer"
@@ -270,7 +272,7 @@ export function NewTabDialog({ open, onClose }: { open: boolean; onClose: () => 
                               </button>
                               <button
                                 type="button"
-                                aria-label="下移发言顺序"
+                                aria-label={t("newTab.moveDown")}
                                 disabled={orderIdx === groupAgentIds.length - 1}
                                 onClick={() => moveGroupAgent(a.id, 1)}
                                 className="rounded-lg p-1 text-muted hover:bg-white hover:text-ink disabled:opacity-25 cursor-pointer"
@@ -286,24 +288,24 @@ export function NewTabDialog({ open, onClose }: { open: boolean; onClose: () => 
                       <span className="grid size-[28px] place-items-center rounded-full border border-dashed border-faint">
                         <Plus size={14} />
                       </span>
-                      新建助手
+                      {t("newTab.newAssistant")}
                     </button>
                   </div>
-                  {agents.length < 2 && <p className="mt-2 text-xs text-amber-600">目前只有 {agents.length} 位助手，点击上方“新建助手”再创建一位即可开启群聊。</p>}
+                  {agents.length < 2 && <p className="mt-2 text-xs text-amber-600">{t("newTab.needMoreAssistants", { count: agents.length })}</p>}
                 </div>
               </>
             ) : (
               <div>
-                <div className="mb-2 text-[13px] font-medium text-muted">选择助手</div>
+                <div className="mb-2 text-[13px] font-medium text-muted">{t("newTab.chooseAssistant")}</div>
                 <AgentPicker value={agentId} onChange={setAgentId} onCreate={() => setCreating(true)} />
               </div>
             )}
           </div>
           {err && <p className="mt-4 text-sm text-red-600">{err}</p>}
           <div className="mt-8 flex justify-end gap-2">
-            <Button onClick={onClose}>取消</Button>
+            <Button onClick={onClose}>{t("common.cancel")}</Button>
             <Button variant="primary" disabled={!canCreate} onClick={create}>
-              {mode === "group" ? <><Users size={14} /> 创建群聊</> : "打开"}
+              {mode === "group" ? <><Users size={14} /> {t("newTab.createGroup")}</> : t("newTab.open")}
             </Button>
           </div>
         </div>

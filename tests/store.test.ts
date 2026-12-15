@@ -114,7 +114,7 @@ describe("恢复轮询失败退避 (F2)", () => {
     const before = n;
     await vi.advanceTimersByTimeAsync(60_000);
     expect(n - before).toBeGreaterThanOrEqual(5); // 上限约 10s，60s 内至少重试 5 次
-    expect(useStore.getState().errors.c1).toMatch(/重试/);
+    expect(useStore.getState().errors.c1).toMatch(/Retrying|重试/);
   });
 });
 
@@ -184,7 +184,7 @@ describe("断流后首次恢复查询失败 (D1)", () => {
     // 首次恢复失败后：运行标识仍在（可停止），有恢复提示
     let s = useStore.getState();
     expect(s.running[id]).toBe("r");
-    expect(s.errors[id]).toMatch(/恢复|重试/);
+    expect(s.errors[id]).toMatch(/Recovering|Retrying|恢复|重试/);
     await vi.advanceTimersByTimeAsync(10_000);
     expect(gets).toBeGreaterThan(3);
     expect(useStore.getState().running[id]).toBe("r"); // 服务端仍在生成：保持运行态

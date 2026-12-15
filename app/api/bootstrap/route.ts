@@ -2,6 +2,7 @@ import * as repo from "@/server/repo";
 import { handle, ok } from "@/server/http";
 import { PROVIDER_PRESETS } from "@/server/providers";
 import { PERSONA_TEMPLATES } from "@/core/personas";
+import { normalizeLocale } from "@/core/i18n";
 import { ensureSecretsLoaded, vaultAvailable } from "@/server/secrets";
 
 export const dynamic = "force-dynamic";
@@ -17,6 +18,7 @@ function draft() {
 export const GET = handle(async () => {
   await ensureSecretsLoaded();
   return ok({
+    locale: normalizeLocale(repo.getSetting("locale")),
     onboarded: repo.getSetting("onboarded") === "1",
     onboardingDraft: draft(),
     workspaceId: repo.defaultWorkspaceId(),

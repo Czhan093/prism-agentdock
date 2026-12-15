@@ -13,7 +13,7 @@ export const Markdown = memo(function Markdown({ text }: { text: string }) {
         components={{
           img: ({ alt, src }) => (
             <a href={typeof src === "string" ? src : "#"} target="_blank" rel="noreferrer noopener" className="text-sm">
-              [图片：{alt || "未命名"}]
+              [Image: {alt || "Untitled"}]
             </a>
           ),
           a: ({ href, children }) => (

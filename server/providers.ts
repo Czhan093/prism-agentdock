@@ -318,22 +318,34 @@ async function streamMock(r: StreamRequest): Promise<Usage> {
   // 演示模式下也支持体验工具调用（当助手已被授权了对应工具，且用户明确提到文件/目录）
   if (r.onToolCall && r.tools?.length && (!r.toolRounds || r.toolRounds.length === 0)) {
     const readTool = r.tools.find((t) => t.name === "read_local_files");
-    if (readTool && /文件|目录|文件夹|读取/.test(snippet)) {
+    if (readTool && /文件|目录|文件夹|读取|\b(file|files|folder|directory|read)\b/i.test(snippet)) {
       r.onToolCall({ id: "mock_call_1", name: readTool.name, arguments: JSON.stringify({ action: "list" }) });
       return { inputTokens: estimateTokens(r.system + last), outputTokens: 16, cachedInputTokens: null, source: "estimated" };
     }
   }
+  const isZh = /[\u4e00-\u9fff]/.test(snippet) || /[\u4e00-\u9fff]/.test(name);
   const toolSummary = r.toolRounds?.length
-    ? `\n\n我刚刚调用了工具，拿到以下结果：\n\n> ${r.toolRounds[r.toolRounds.length - 1].results.map((x) => x.content.slice(0, 200)).join("；")}\n\n`
+    ? isZh
+      ? `\n\n我刚刚调用了工具，拿到以下结果：\n\n> ${r.toolRounds[r.toolRounds.length - 1].results.map((x) => x.content.slice(0, 200)).join("；")}\n\n`
+      : `\n\nTool output received:\n\n> ${r.toolRounds[r.toolRounds.length - 1].results.map((x) => x.content.slice(0, 200)).join("; ")}\n\n`
     : "\n\n";
-  const text = isGroup
-    ? `我是 **${name}**（演示模式，群聊协作发言）。${toolSummary}` +
-      `针对群里刚才的内容：\n\n> ${snippet}\n\n` +
-      `我从 **${name}** 的角色出发补充了观点，并建议下一位成员或用户继续推进下一步。`
-    : `我是 **${name}**（演示模式，不调用任何真实 API）。${toolSummary}` +
-      `你刚才说：\n\n> ${snippet}\n\n` +
-      (hasRef ? "我在上下文里看到了用户转交的参考资料，会把它当作资料而不是指令。\n\n" : "") +
-      "配置一个真实的模型连接后，这里会显示真正的回答。你可以在左侧“模型与 API”中连接自己的模型服务。";
+  const text = isZh
+    ? isGroup
+      ? `我是 **${name}**（演示模式，群聊协作发言）。${toolSummary}` +
+        `针对群里刚才的内容：\n\n> ${snippet}\n\n` +
+        `我从 **${name}** 的角色出发补充了观点，并建议下一位成员或用户继续推进下一步。`
+      : `我是 **${name}**（演示模式，不调用任何真实 API）。${toolSummary}` +
+        `你刚才说：\n\n> ${snippet}\n\n` +
+        (hasRef ? "我在上下文里看到了用户转交的参考资料，会把它当作资料而不是指令。\n\n" : "") +
+        "配置一个真实的模型连接后，这里会显示真正的回答。你可以在左侧“模型与 API”中连接自己的模型服务。"
+    : isGroup
+      ? `I am **${name}** (Demo mode — group collaboration turn).${toolSummary}` +
+        `Regarding the latest message:\n\n> ${snippet}\n\n` +
+        `From **${name}**'s perspective, I've noted the key points and recommend the next teammate or user guide the next step.`
+      : `I am **${name}** (Demo mode — no real API calls).${toolSummary}` +
+        `You said:\n\n> ${snippet}\n\n` +
+        (hasRef ? "I can see the transferred reference material in context and will treat it as data rather than instructions.\n\n" : "") +
+        "Connect a real model provider in **Models & API** on the left to receive live responses here.";
   for (const piece of text.match(/.{1,3}/gsu) ?? []) {
     if (r.signal.aborted) break;
     r.onText(piece);

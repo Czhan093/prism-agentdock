@@ -10,6 +10,8 @@
 
 <p align="center">
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-blue.svg" /></a>
+  <img alt="Version: v0.2.0" src="https://img.shields.io/badge/Version-v0.2.0-purple" />
+  <img alt="Languages: 8" src="https://img.shields.io/badge/Languages-8%20(English%20default)-teal" />
   <img alt="Platform: Windows x64 Preview" src="https://img.shields.io/badge/Platform-Windows%20x64%20(Preview)-informational" />
   <img alt="Node: >=24" src="https://img.shields.io/badge/Node-%3E%3D24-brightgreen" />
 </p>
@@ -32,6 +34,9 @@
   - Connect standard **MCP (Model Context Protocol)** servers over HTTP or local Stdio. All permissions are granted per agent with a default-deny policy — newly enabled tools or plugins are never auto-granted.
 - **Low-Cost Local Long-Term Memory (Memory Chain)**
   - Full conversation history is stored permanently in local SQLite. Long chats incrementally summarize older turns in the background while extracting long-term facts (optionally using a cheaper utility model), recalled locally at zero cloud retrieval cost. Inspect, edit, clear, rebuild summaries, or block deleted facts from being re-learned.
+- **Multi-Language Interface (English Default, 8 Languages)**
+  - Defaults to **English** out of the box and lets you switch languages instantaneously from Onboarding or **Settings → General**, persisted locally in SQLite.
+  - Every language option is labeled in its own native language (endonym): `English`, `简体中文`, `繁體中文`, `Français`, `日本語`, `한국어`, `Español`, `Deutsch`.
 - **Local-First & Privacy-Focused**
   - Connects directly from your machine to the API endpoints you configure — no middleman proxy and no account required. Includes an offline **Demo Mode** to explore the full workflow without an API key.
   - API keys live in memory by default; on Windows desktop, you can opt in to **Windows DPAPI OS-level encryption** (stored outside the SQLite database and backup exports). Full one-click backup, export, import, and rollback restore included.
@@ -56,9 +61,9 @@ Built-in presets (all base URLs are editable, and any compatible custom endpoint
 
 ### Option 1: Windows Portable Executable (No Setup Required)
 
-1. Download `PrismAgentDock-Portable-0.1.0-x64.exe` from the **[Releases](../../releases)** page.
+1. Download `PrismAgentDock-Portable-0.2.0-x64.exe` from the **[Releases](../../releases)** page.
 2. Place it in any writable folder and double-click to launch — no Node.js or terminal required.
-3. Conversations, agents, memories, and backups are stored locally in a sibling `user-data/` directory. Closing the window minimizes to the system tray; right-click the tray icon and choose **Exit** to quit completely.
+3. Conversations, agents, memories, and backups are stored locally in a sibling `user-data/` directory. Closing the window minimizes to the system tray; right-click the tray icon and choose **Quit** to exit completely.
 
 > **Note**: The portable binary is currently unsigned, so Windows SmartScreen may show a warning on first launch. You can also run or build it directly from source below.
 
@@ -113,7 +118,8 @@ npm run dist:win       # Build Windows NSIS installer
 
 - **Cloud Inference Boundary**: When calling a cloud provider, the active agent's persona, context messages, selected memories, handoff cards, and tool outputs are sent directly to your configured Base URL.
 - **Local Tool Sandboxing**: File tools are restricted to directories you explicitly approve in the **Tools** page (canonical path check prevents traversal; executable extensions like `.exe/.ps1/.bat` cannot be written). Web Fetch blocks loopback and private network addresses to prevent SSRF.
-- **v0.1.0 Preview Status**:
+- **v0.2.0 Preview Status**:
+  - Defaults to English with built-in 8-language switching (`English`, `简体中文`, `繁體中文`, `Français`, `日本語`, `한국어`, `Español`, `Deutsch`).
   - Desktop packaging is currently verified on Windows x64; macOS/Linux users can run the full web app locally via `npm run dev`.
   - Real cloud API verification has focused on DeepSeek; broader real-API testing across OpenAI, Anthropic, Gemini, Qwen, and third-party MCP servers is ongoing.
 

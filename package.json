@@ -1,7 +1,6 @@
 {
   "name": "prism-agentdock",
-  "version": "0.1.0",
-  "license": "MIT",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -20,6 +19,7 @@
     "dist:portable": "npm run desktop:prepare && electron-builder --win portable --x64 && node scripts/prepare-portable-entry.mjs",
     "brand:icons": "node assets/brand/make-brand.mjs && electron scripts/make-icons.cjs"
   },
+  "dependencies": {},
   "devDependencies": {
     "@tailwindcss/postcss": "^4.3.3",
     "@types/node": "^26.6.5",
@@ -27,20 +27,20 @@
     "@types/react-dom": "^19.3.0",
     "electron": "^45.0.0",
     "electron-builder": "^26.18.0",
+    "tailwindcss": "^4.3.3",
+    "typescript": "^7.0.2",
+    "vitest": "^5.0.5",
     "lucide-react": "^1.61.0",
-    "next": "^16.5.1",
+    "next": "^16.4.3",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-markdown": "^10.1.0",
     "remark-gfm": "^4.0.1",
     "server-only": "^0.0.1",
-    "tailwindcss": "^4.3.3",
-    "typescript": "^7.0.2",
-    "vitest": "^5.0.5",
     "zustand": "^5.0.16"
   },
   "main": "electron/main.cjs",
-  "description": "Prism AgentDock：让多个自定义 AI 助手各自工作，由你来串联",
+  "description": "Prism AgentDock: let custom AI assistants work independently while you direct how they connect.",
   "author": "Prism AgentDock",
   "build": {
     "appId": "local.agentworkspace.app",

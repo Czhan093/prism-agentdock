@@ -3,12 +3,12 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "Prism AgentDock",
-  description: "让多个自定义 AI 助手各自工作，由你来串联",
+  description: "Let custom AI assistants work independently while you direct how they connect.",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="zh-CN">
+    <html lang="en">
       <body>{children}</body>
     </html>
   );

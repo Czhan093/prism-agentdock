@@ -1,7 +1,8 @@
 "use client";
 import type { Agent, ModelConfig, ParamSupport, ProviderConnection } from "@/core/types";
 import { api } from "./api";
-import type { OnboardingDraft } from "./store";
+import { useStore, type OnboardingDraft } from "./store";
+import { t } from "@/core/i18n";
 import { saveAssistant, saveProvider, type AssistantDraft, type ProviderDraft } from "@/components/config";
 
 export interface ModelDraft {
@@ -42,7 +43,7 @@ export async function providerStep(ids: OnboardingDraft, draft: ProviderDraft, e
 /** 返回 { ids, model, modelChanged }：modelChanged 表示已有助手需要重新保存 */
 export async function modelStep(ids: OnboardingDraft, draft: ModelDraft, providerId: string, existing: ModelConfig | null) {
   const modelId = draft.modelId.trim();
-  if (!modelId) throw new Error("请填写或选择模型 ID");
+  if (!modelId) throw new Error(t(useStore.getState().locale, "store.modelIdRequired"));
   let model: ModelConfig;
   let modelChanged = false;
   if (existing && existing.providerId === providerId) {

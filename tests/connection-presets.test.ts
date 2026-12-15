@@ -31,8 +31,8 @@ describe('中立的模型服务配置', () => {
   });
   it('地址或地区缺失时在发送前明确拒绝，不偷偷使用默认服务', async () => {
     const fetch = vi.fn();vi.stubGlobal('fetch', fetch);
-    await expect(saveProvider(chooseConnectionPreset(initial(), 'manual'), null)).rejects.toThrow(/服务地址/);
-    await expect(saveProvider(chooseConnectionPreset(initial(), 'qwen'), null)).rejects.toThrow(/区域/);
+    await expect(saveProvider(chooseConnectionPreset(initial(), 'manual'), null)).rejects.toThrow(/Base URL|服务地址/);
+    await expect(saveProvider(chooseConnectionPreset(initial(), 'qwen'), null)).rejects.toThrow(/region|区域/);
     await expect(saveProvider(chooseConnectionPreset(initial(), 'deepseek'), null)).rejects.toThrow(/API Key/);
     expect(fetch).not.toHaveBeenCalled();
   });
