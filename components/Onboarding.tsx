@@ -150,7 +150,7 @@ export function Onboarding() {
 
   return (
     <div className="flex min-h-screen">
-      <aside className="hidden w-72 shrink-0 flex-col justify-between px-10 py-12 md:flex">
+      <aside className="hidden w-72 shrink-0 flex-col justify-between px-10 py-12 md:sticky md:top-0 md:flex md:h-screen">
         <div className="flex items-center gap-2 text-[15px] font-semibold tracking-tight">
           <img src="/brand/prism-mark.svg" alt="" width={34} height={34} className="-ml-1 select-none" draggable={false} />
           Prism AgentDock

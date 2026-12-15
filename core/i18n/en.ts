@@ -5,7 +5,7 @@ export const en = {
   "nav.mainLabel": "Main navigation",
   "nav.chat": "Chat",
   "nav.assistants": "Assistants",
-  "nav.models": "Models & API",
+  "nav.models": "Models",
   "nav.tools": "Tools",
   "nav.memory": "Memory",
   "nav.settings": "Settings",
