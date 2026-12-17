@@ -1,16 +1,19 @@
 import "server-only";
-import { buildContext, buildGroupContext, ContextError } from "@/core/context";
+import { ContextError } from "@/core/context";
+import { estimateTokens } from "@/core/tokens";
+import { availableTools, budgetError, planContext } from "./context-plan";
 import { requiresKnownApiKey } from "@/core/connection-presets";
 import type { AgentConfig, BuiltContext, GroupParticipant, Message, ProviderConnection, ToolCallRecord, Usage } from "@/core/types";
 import * as repo from "./repo";
 import { tx } from "./db";
 import { getSecret } from "./secrets";
 import { IncompleteStreamError, streamChat, type ProviderToolCall, type ProviderToolRound } from "./providers";
-import { buildAgentTools, executeRuntimeTool } from "./tools";
+import { executeRuntimeTool } from "./tools";
 import { Semaphore } from "@/core/semaphore";
 import { settleUsage } from "@/core/usage";
-import { selectRecall } from "@/core/memory-chain";
-import { inputBudget, maybeUpdateChain, memoryOn } from "./memory-chain";
+import { maybeUpdateChain } from "./memory-chain";
+import { MAX_STEPS, planProgress } from "@/core/team-plan";
+import type { PlanRequest } from "@/core/types";
 
 export type RunEvent =
   | { type: "start"; runId: string; userMessage: Message; assistantMessage: Message; estimatedInputTokens: number; trimmedCount: number }
@@ -31,7 +34,20 @@ interface LiveRun {
 const MAX_ACTIVE = 3;
 const MAX_OUTPUT = 4096;
 const MAX_TOOL_ROUNDS = 4;
-export const MAX_RELAY_TURNS = 12;
+export const MAX_RELAY_TURNS = MAX_STEPS;
+
+type Requests = NonNullable<Message["meta"]["requests"]>;
+
+function requestUsage(requests: Requests): Usage {
+  let total: Usage | undefined;
+  for (const { usage } of requests) {
+    if (!usage) continue;
+    // Keep known subtotals if a later request failed without a response.
+    if (total && usage.source === "unknown") total = { ...total, source: "unknown" };
+    else total = total ? mergeUsage(total, usage) : usage;
+  }
+  return total ?? { inputTokens: null, outputTokens: null, cachedInputTokens: null, source: "unknown" };
+}
 
 function mergeUsage(acc: Usage, next: Usage): Usage {
   const sum = (a: number | null, b: number | null) => (a === null && b === null ? null : (a ?? 0) + (b ?? 0));
@@ -39,7 +55,8 @@ function mergeUsage(acc: Usage, next: Usage): Usage {
     inputTokens: sum(acc.inputTokens, next.inputTokens),
     outputTokens: sum(acc.outputTokens, next.outputTokens),
     cachedInputTokens: sum(acc.cachedInputTokens, next.cachedInputTokens),
-    source: acc.source === "actual" && next.source === "actual" ? "actual" : next.source === "actual" && acc.inputTokens === null ? "actual" : "estimated",
+    source: acc.source === "unknown" || next.source === "unknown" ? "unknown" :
+      acc.source === "actual" && next.source === "actual" ? "actual" : "estimated",
   };
 }
 
@@ -54,19 +71,18 @@ async function executeModelWithTools(opts: {
   provider: ProviderConnection;
   apiKey: string | null;
   ctx: BuiltContext;
+  requests: Requests;
   assistantMessage: Message;
   signal: AbortSignal;
   emit: (e: RunEvent) => void;
-}): Promise<{ text: string; reasoning: string; toolCalls: ToolCallRecord[]; usage: Usage }> {
-  const runtimeTools = buildAgentTools(opts.agent);
-  const providerTools = runtimeTools.map((t) => ({ name: t.name, description: t.description, parameters: t.parameters }));
+}): Promise<{ text: string; reasoning: string; toolCalls: ToolCallRecord[] }> {
+  const { runtime: runtimeTools, definitions: providerTools, tokens } = availableTools(opts.agent);
   const toolRounds: ProviderToolRound[] = [];
   const toolCalls: ToolCallRecord[] = [];
 
   let fullText = "";
   let reasoning = "";
   let lastFlush = Date.now();
-  let totalUsage: Usage = { inputTokens: null, outputTokens: null, cachedInputTokens: null, source: "unknown" };
 
   const flush = (force = false) => {
     if (!force && Date.now() - lastFlush <= 500) return;
@@ -82,77 +98,94 @@ async function executeModelWithTools(opts: {
   };
 
   try {
-  for (let round = 0; round <= MAX_TOOL_ROUNDS; round++) {
-    if (opts.signal.aborted) break;
-    let roundText = "";
-    const pendingCalls: ProviderToolCall[] = [];
-    const allowTools = providerTools.length > 0 && round < MAX_TOOL_ROUNDS;
-
-    const u = await streamChat({
-      provider: opts.provider,
-      apiKey: opts.apiKey,
-      model: opts.agent.model,
-      system: opts.ctx.system,
-      turns: opts.ctx.turns,
-      temperature: opts.agent.temperature,
-      maxOutputTokens: MAX_OUTPUT,
-      signal: opts.signal,
-      tools: allowTools ? providerTools : undefined,
-      toolRounds: toolRounds.length ? toolRounds : undefined,
-      onReasoning: (d) => {
-        reasoning += d;
-        opts.emit({ type: "reasoning", runId: opts.runId, messageId: opts.assistantMessage.id, text: d });
-      },
-      onText: (d) => {
-        roundText += d;
-        fullText += d;
-        opts.emit({ type: "delta", runId: opts.runId, messageId: opts.assistantMessage.id, text: d });
-        flush(false);
-      },
-      onToolCall: (c) => pendingCalls.push(c),
-    });
-    totalUsage = totalUsage.source === "unknown" && totalUsage.inputTokens === null ? u : mergeUsage(totalUsage, u);
-
-    if (!pendingCalls.length || opts.signal.aborted || !allowTools) break;
-
-    const roundResults: { callId: string; name: string; content: string }[] = [];
-    for (const c of pendingCalls) {
+    for (let round = 0; round <= MAX_TOOL_ROUNDS; round++) {
       if (opts.signal.aborted) break;
-      const metaTool = runtimeTools.find((t) => t.name === c.name);
-      const rec: ToolCallRecord = {
-        id: c.id,
-        toolId: metaTool?.toolId ?? c.name,
-        name: c.name,
-        label: metaTool?.label ?? c.name,
-        args: c.arguments,
-        result: "",
-        ok: true,
-        status: "running",
-      };
-      toolCalls.push(rec);
-      opts.emit({ type: "tool_update", runId: opts.runId, messageId: opts.assistantMessage.id, toolCalls: [...toolCalls] });
-      flush(true);
+      let roundText = "";
+      const pendingCalls: ProviderToolCall[] = [];
+      const allowTools = providerTools.length > 0 && round < MAX_TOOL_ROUNDS;
 
-      const execRes = await executeRuntimeTool(runtimeTools, c.name, c.arguments, opts.signal);
-      rec.result = execRes.result;
-      rec.ok = execRes.ok;
-      rec.status = execRes.ok ? "done" : "error";
-      opts.emit({ type: "tool_update", runId: opts.runId, messageId: opts.assistantMessage.id, toolCalls: [...toolCalls] });
-      flush(true);
-      roundResults.push({ callId: c.id, name: c.name, content: execRes.result });
+      const estimatedInput = opts.ctx.estimatedInputTokens + (allowTools ? tokens : 0)
+        + (toolRounds.length ? estimateTokens(JSON.stringify(toolRounds)) : 0);
+      if (estimatedInput > opts.ctx.budget) throw budgetError(estimatedInput, opts.ctx.budget);
+      const request: Requests[number] = {
+        estimatedInput, budget: opts.ctx.budget, tools: toolRounds.flatMap(r => r.results.map(v => v.name)),
+      };
+      opts.requests.push(request);
+      let u: Usage = { source: "unknown", inputTokens: null, outputTokens: null, cachedInputTokens: null };
+      let completed = false;
+      try {
+        u = await streamChat({
+          provider: opts.provider,
+          apiKey: opts.apiKey,
+          model: opts.agent.model,
+          system: opts.ctx.system,
+          groupSpeaker: opts.ctx.groupSpeaker,
+          demoTask: opts.provider.kind === "mock" ? opts.assistantMessage.meta.planStep?.task : undefined,
+          turns: opts.ctx.turns,
+          temperature: opts.agent.temperature,
+          maxOutputTokens: MAX_OUTPUT,
+          signal: opts.signal,
+          tools: allowTools ? providerTools : undefined,
+          toolRounds: toolRounds.length ? toolRounds : undefined,
+          onReasoning: (d) => {
+            reasoning += d;
+            opts.emit({ type: "reasoning", runId: opts.runId, messageId: opts.assistantMessage.id, text: d });
+          },
+          onText: (d) => {
+            roundText += d;
+            fullText += d;
+            opts.emit({ type: "delta", runId: opts.runId, messageId: opts.assistantMessage.id, text: d });
+            flush(false);
+          },
+          onToolCall: (c) => pendingCalls.push(c),
+        });
+        completed = !opts.signal.aborted;
+      } finally {
+        const generated = roundText + pendingCalls.map(c => c.name + c.arguments).join("");
+        request.usage = settleUsage(u.source === "estimated" ? { ...u, inputTokens: estimatedInput } : u,
+          { completed, estimatedInput, text: generated });
+      }
+
+      if (!pendingCalls.length || opts.signal.aborted || !allowTools) break;
+
+      const roundResults: { callId: string; name: string; content: string }[] = [];
+      for (const c of pendingCalls) {
+        if (opts.signal.aborted) break;
+        const metaTool = runtimeTools.find((t) => t.name === c.name);
+        const rec: ToolCallRecord = {
+          id: c.id,
+          toolId: metaTool?.toolId ?? c.name,
+          name: c.name,
+          label: metaTool?.label ?? c.name,
+          args: c.arguments,
+          result: "",
+          ok: true,
+          status: "running",
+        };
+        toolCalls.push(rec);
+        opts.emit({ type: "tool_update", runId: opts.runId, messageId: opts.assistantMessage.id, toolCalls: [...toolCalls] });
+        flush(true);
+
+        const execRes = await executeRuntimeTool(runtimeTools, c.name, c.arguments, opts.signal);
+        rec.result = execRes.result;
+        rec.ok = execRes.ok;
+        rec.status = execRes.ok ? "done" : "error";
+        opts.emit({ type: "tool_update", runId: opts.runId, messageId: opts.assistantMessage.id, toolCalls: [...toolCalls] });
+        flush(true);
+        roundResults.push({ callId: c.id, name: c.name, content: execRes.result });
+      }
+      toolRounds.push({ assistantText: roundText, calls: pendingCalls, results: roundResults });
+      if (fullText && !fullText.endsWith("\n")) {
+        fullText += "\n\n";
+        opts.emit({ type: "delta", runId: opts.runId, messageId: opts.assistantMessage.id, text: "\n\n" });
+      }
     }
-    toolRounds.push({ assistantText: roundText, calls: pendingCalls, results: roundResults });
-    if (fullText && !fullText.endsWith("\n")) {
-      fullText += "\n\n";
-      opts.emit({ type: "delta", runId: opts.runId, messageId: opts.assistantMessage.id, text: "\n\n" });
-    }
-  }
   } catch (e) {
     flush(true);
     throw e;
   }
 
-  return { text: fullText, reasoning, toolCalls, usage: totalUsage };
+  return { text: fullText, reasoning, toolCalls };
 }
 const g = globalThis as unknown as { __awRuns?: Map<string, LiveRun>; __awSem?: Semaphore };
 const live = () => (g.__awRuns ??= new Map());
@@ -190,32 +223,23 @@ export function startRun(opts: { conversationId: string; content: string; client
 
   const { provider, apiKey } = resolveProviderAccess(conv.snapshot.providerId);
 
-  const memories = repo.getMemoriesByIds(opts.memoryIds, conv.workspaceId, conv.agentId);
-  // 记忆链：最新摘要 + 本地自动调用的相关记忆（不额外调用模型）
-  const budget = inputBudget();
-  const memOn = memoryOn(conv.snapshot);
-  const latest = memOn ? repo.latestEpisode(conv.id) : null;
-  const prevReply = memOn ? [...repo.listMessages(conv.id)].reverse().find((m) => m.role === "assistant" && m.content && !m.meta.excluded)?.content ?? "" : "";
-  const recalled = memOn
-    ? selectRecall(repo.listMemories(conv.workspaceId, conv.agentId), `${opts.content}\n${prevReply.slice(0, 200)}`, { maxTokens: Math.round(Math.min(600, budget * 0.08)), maxItems: 8 })
-    : [];
-
-  const { runId, userMessage, assistantMessage, ctx } = tx(() => {
+  const { runId, userMessage, assistantMessage, ctx, tokens, memOn } = tx(() => {
     if (repo.hasActiveRun(conv.id)) throw new RunError("这个会话正在生成，请先停止或等待完成", 409);
     const userMessage = repo.insertMessage({ conversationId: conv.id, role: "user", content: opts.content, status: "complete", runId: null, meta: {} });
-    let ctx;
+    let plan;
     try {
-      ctx = buildContext({ agent: conv.snapshot, history: repo.listMessages(conv.id), memories, budget, summary: latest ? { text: latest.summary, seqTo: latest.seqTo } : null, recalled });
+      plan = planContext(conv, repo.listMessages(conv.id), opts.memoryIds);
     } catch (e) {
       if (e instanceof ContextError) throw new RunError(e.message);
       throw e;
     }
+    const { ctx, tokens, enabled: memOn } = plan;
     const runId = repo.createRun({ conversationId: conv.id, clientRequestId: opts.clientRequestId, model: conv.snapshot.model, purpose: "chat", manifest: ctx.manifest });
     const assistantMessage = repo.insertMessage({
       conversationId: conv.id, role: "assistant", content: "", status: "streaming", runId,
       meta: { model: conv.snapshot.model, trimmedCount: ctx.trimmedCount, memoryUsed: memOn ? { recalled: ctx.recalledIds?.length ?? 0, summary: !!ctx.usedSummary } : undefined },
     });
-    return { runId, userMessage, assistantMessage, ctx };
+    return { runId, userMessage, assistantMessage, ctx, tokens, memOn };
   });
 
   const run: LiveRun = { ctrl: new AbortController(), listeners: new Set() };
@@ -226,7 +250,7 @@ export function startRun(opts: { conversationId: string; content: string; client
     let text = "";
     let reasoning = "";
     let toolCalls: ToolCallRecord[] = [];
-    let usage: Usage = { inputTokens: ctx.estimatedInputTokens, outputTokens: null, cachedInputTokens: null, source: "estimated" };
+    const requests: Requests = [];
     let status: Message["status"] = "complete";
     let error: string | null = null;
     let held = false;
@@ -239,6 +263,7 @@ export function startRun(opts: { conversationId: string; content: string; client
           provider,
           apiKey,
           ctx,
+          requests,
           assistantMessage,
           signal: run.ctrl.signal,
           emit,
@@ -246,8 +271,6 @@ export function startRun(opts: { conversationId: string; content: string; client
         text = res.text;
         reasoning = res.reasoning;
         toolCalls = res.toolCalls;
-        usage = res.usage;
-        if (usage.source === "unknown") usage = { ...usage, inputTokens: ctx.estimatedInputTokens, source: "estimated" };
       }
       if (run.ctrl.signal.aborted) status = "cancelled";
     } catch (e) {
@@ -268,12 +291,13 @@ export function startRun(opts: { conversationId: string; content: string; client
     } finally {
       if (held) runSemaphore().release();
       // 取消或失败时上游可能已计费，用量可能不完整
-      usage = settleUsage(usage, { completed: status === "complete", estimatedInput: ctx.estimatedInputTokens, text });
+      const usage = requestUsage(requests);
       repo.updateMessage(assistantMessage.id, {
         content: text, status,
         meta: {
           ...assistantMessage.meta,
           usage,
+          requests,
           ...(reasoning ? { reasoning } : {}),
           ...(toolCalls.length ? { toolCalls } : {}),
           ...(error ? { error } : {}),
@@ -289,7 +313,7 @@ export function startRun(opts: { conversationId: string; content: string; client
 
   return {
     runId,
-    first: { type: "start", runId, userMessage, assistantMessage, estimatedInputTokens: ctx.estimatedInputTokens, trimmedCount: ctx.trimmedCount } as RunEvent,
+    first: { type: "start", runId, userMessage, assistantMessage, estimatedInputTokens: ctx.estimatedInputTokens + tokens, trimmedCount: ctx.trimmedCount } as RunEvent,
     subscribe(fn: (e: RunEvent) => void) {
       run.listeners.add(fn);
       return () => run.listeners.delete(fn);
@@ -308,6 +332,7 @@ export function startGroupRelay(opts: {
   clientRequestId: string;
   userMessage?: { content: string; memoryIds?: string[] };
   speakerAgentIds: string[];
+  plan?: PlanRequest;
   instruction?: string;
 }) {
   const conv = repo.getConversation(opts.conversationId);
@@ -317,12 +342,23 @@ export function startGroupRelay(opts: {
   const existing = repo.findRun(conv.id, opts.clientRequestId);
   if (existing) throw new RunError("重复提交已忽略", 409);
 
-  if (opts.speakerAgentIds.length > MAX_RELAY_TURNS) {
+  const request = opts.plan;
+  let speakerIds = opts.speakerAgentIds;
+  if (request !== undefined) {
+    const plan = conv.teamPlan;
+    if (!request || !plan || request.id !== plan.id || !["one", "remaining"].includes(request.scope)
+        || request.from !== planProgress(plan, repo.listMessages(conv.id)) || request.from >= plan.steps.length
+        || opts.userMessage || opts.instruction || speakerIds.length) {
+      throw new RunError(repo.planError("plan.changed"), 409);
+    }
+    speakerIds = plan.steps.slice(request.from, request.scope === "one" ? request.from + 1 : undefined).map(s => s.agentId);
+  }
+  if (speakerIds.length > MAX_RELAY_TURNS) {
     throw new RunError(`单次最多连续推进 ${MAX_RELAY_TURNS} 次发言，请分步确认后再继续`);
   }
 
   const byId = new Map(conv.participants.map((p) => [p.agentId, p]));
-  const speakers: GroupParticipant[] = opts.speakerAgentIds.map((aid) => {
+  const speakers: GroupParticipant[] = speakerIds.map((aid) => {
     const p = byId.get(aid);
     if (!p) throw new RunError("指定的发言助手不在这个群聊中");
     return p;
@@ -351,7 +387,6 @@ export function startGroupRelay(opts: {
     };
   }
 
-  const budget = inputBudget();
   const total = speakers.length;
   const { runId, userMessage } = tx(() => {
     if (repo.hasActiveRun(conv.id)) throw new RunError("群聊正在推进发言，请先暂停或等待完成", 409);
@@ -389,30 +424,13 @@ export function startGroupRelay(opts: {
         const step = idx + 1;
         const access = accessMap.get(sp.agentId)!;
         const history = repo.listMessages(conv.id);
-        const manualMems = idx === 0 && opts.userMessage?.memoryIds?.length
-          ? repo.getMemoriesByIds(opts.userMessage.memoryIds, conv.workspaceId, sp.agentId)
-          : [];
-        const memOn = memoryOn(sp.snapshot);
-        const recentQuery = history
-          .slice(-2)
-          .map((m) => m.content.slice(0, 200))
-          .join("\n");
-        const recalled = memOn
-          ? selectRecall(repo.listMemories(conv.workspaceId, sp.agentId), recentQuery || conv.groupGoal, { maxTokens: Math.round(Math.min(500, budget * 0.06)), maxItems: 6 })
-          : [];
-
-        let ctx;
+        const index = request ? request.from + idx : -1;
+        const assigned = conv.teamPlan?.steps[index];
+        const planStep = assigned ? { key: assigned.key, index, role: assigned.role, task: assigned.task } : undefined;
+        let plan;
         try {
-          ctx = buildGroupContext({
-            speaker: sp,
-            participants: conv.participants,
-            groupGoal: conv.groupGoal,
-            history,
-            memories: manualMems,
-            recalled,
-            budget,
-            instruction: opts.instruction,
-          });
+          plan = planContext(conv, history, idx === 0 ? opts.userMessage?.memoryIds ?? [] : [], sp, opts.instruction,
+            request ? index : undefined);
         } catch (e) {
           finalStatus = "error";
           finalError = e instanceof Error ? e.message : String(e);
@@ -425,6 +443,7 @@ export function startGroupRelay(opts: {
             meta: {
               model: sp.snapshot.model,
               speaker: { agentId: sp.agentId, name: sp.snapshot.name, color: sp.snapshot.color },
+              planStep,
               error: finalError,
             },
           });
@@ -433,6 +452,7 @@ export function startGroupRelay(opts: {
           break;
         }
 
+        const { ctx, enabled: memOn } = plan;
         const speakerInfo = { agentId: sp.agentId, name: sp.snapshot.name, color: sp.snapshot.color };
         const assistantMessage = repo.insertMessage({
           conversationId: conv.id,
@@ -443,6 +463,7 @@ export function startGroupRelay(opts: {
           meta: {
             model: sp.snapshot.model,
             speaker: speakerInfo,
+            planStep,
             trimmedCount: ctx.trimmedCount,
             memoryUsed: memOn ? { recalled: ctx.recalledIds?.length ?? 0, summary: false } : undefined,
           },
@@ -452,7 +473,7 @@ export function startGroupRelay(opts: {
         let text = "";
         let reasoning = "";
         let toolCalls: ToolCallRecord[] = [];
-        let usage: Usage = { inputTokens: ctx.estimatedInputTokens, outputTokens: null, cachedInputTokens: null, source: "estimated" };
+        const requests: Requests = [];
         let status: Message["status"] = "complete";
         let error: string | null = null;
         let held = false;
@@ -465,6 +486,7 @@ export function startGroupRelay(opts: {
               provider: access.provider,
               apiKey: access.apiKey,
               ctx,
+              requests,
               assistantMessage,
               signal: run.ctrl.signal,
               emit,
@@ -472,10 +494,9 @@ export function startGroupRelay(opts: {
             text = res.text;
             reasoning = res.reasoning;
             toolCalls = res.toolCalls;
-            usage = res.usage;
-            if (usage.source === "unknown") usage = { ...usage, inputTokens: ctx.estimatedInputTokens, source: "estimated" };
           }
           if (run.ctrl.signal.aborted) status = "cancelled";
+          else if (assigned && !text.trim()) throw new RunError(repo.planError("plan.empty"));
         } catch (e) {
           const latestMsg = repo.getMessage(assistantMessage.id);
           if (latestMsg) {
@@ -493,13 +514,14 @@ export function startGroupRelay(opts: {
           }
         } finally {
           if (held) runSemaphore().release();
-          usage = settleUsage(usage, { completed: status === "complete", estimatedInput: ctx.estimatedInputTokens, text });
+          const usage = requestUsage(requests);
           repo.updateMessage(assistantMessage.id, {
             content: text,
             status,
             meta: {
               ...assistantMessage.meta,
               usage,
+              requests,
               ...(reasoning ? { reasoning } : {}),
               ...(toolCalls.length ? { toolCalls } : {}),
               ...(error ? { error } : {}),
@@ -507,7 +529,10 @@ export function startGroupRelay(opts: {
           });
           // 单轮直接挂在父 Run 上；多轮接力按每次发言单独记录模型用量（父 Run usage 留空避免重复统计）
           if (total === 1) singleTurnUsage = usage;
-          else repo.recordBackgroundRun({ conversationId: conv.id, model: sp.snapshot.model, purpose: "group-turn", status, usage, error });
+          else repo.recordBackgroundRun({
+            conversationId: conv.id, model: sp.snapshot.model, purpose: "group-turn", status, usage, error,
+            manifest: { parentRunId: runId, step, speaker: speakerInfo },
+          });
           emit({ type: "turn_done", runId, step, total, message: repo.getMessage(assistantMessage.id)! });
         }
 

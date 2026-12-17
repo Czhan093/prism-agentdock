@@ -1,5 +1,8 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { MAX_GOAL, planProblem, suggestSteps } from "@/core/team-plan";
+import type { TeamStep } from "@/core/types";
+import { PlanEditor } from "./TeamPlan";
 import { ArrowDown, ArrowUp, Bookmark, Check, Plus, Trash2, Users } from "lucide-react";
 import type { Agent, Conversation, GroupTemplate } from "@/core/types";
 import { api } from "@/lib/api";
@@ -41,7 +44,7 @@ export function AgentPicker({ value, onChange, onCreate }: { value: string; onCh
   );
 }
 
-export function NewTabDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function NewTabDialog({ open, onClose, initialMode = "direct" }: { open: boolean; onClose: () => void; initialMode?: "direct" | "group" }) {
   const { agents, models, groupTemplates, openTab, refresh, showToast } = useStore();
   const { t, defaultPersona } = useI18n();
   const [mode, setMode] = useState<"direct" | "group">("direct");
@@ -49,13 +52,19 @@ export function NewTabDialog({ open, onClose }: { open: boolean; onClose: () => 
   const [agentId, setAgentId] = useState("");
   const [groupAgentIds, setGroupAgentIds] = useState<string[]>([]);
   const [groupGoal, setGroupGoal] = useState("");
+  const [steps, setSteps] = useState<TeamStep[] | null>(null);
+  const [planning, setPlanning] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const wasOpen = useRef(false);
   const [title, setTitle] = useState("");
   const [creating, setCreating] = useState(false);
   const [err, setErr] = useState("");
 
   useEffect(() => {
-    if (open) {
-      setMode("direct");
+    if (open && !wasOpen.current) {
+      setSteps(null);
+      setPlanning(false);
+      setMode(initialMode);
       setTitle("");
       setGroupGoal("");
       setErr("");
@@ -64,12 +73,15 @@ export function NewTabDialog({ open, onClose }: { open: boolean; onClose: () => 
       setAgentId((id) => (agents.some((a) => a.id === id) ? id : (agents[0]?.id ?? "")));
       setGroupAgentIds(agents.slice(0, 2).map((a) => a.id));
     }
-  }, [open, agents, models, defaultPersona.text]);
+    wasOpen.current = open;
+  }, [open, initialMode, agents, models, defaultPersona.text]);
 
   function toggleGroupAgent(id: string) {
+    setSteps(null);
     setGroupAgentIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   }
   function moveGroupAgent(id: string, dir: -1 | 1) {
+    setSteps(null);
     setGroupAgentIds((prev) => {
       const i = prev.indexOf(id);
       const j = i + dir;
@@ -85,6 +97,14 @@ export function NewTabDialog({ open, onClose }: { open: boolean; onClose: () => 
     try {
       const validIds = tpl.agentIds.filter((id) => agents.some((a) => a.id === id));
       if (validIds.length < 2) throw new Error(t("newTab.templateTooFew"));
+      if (tpl.steps) {
+        setGroupAgentIds(validIds);
+        setTitle(tpl.name);
+        setGroupGoal(tpl.goal);
+        setSteps(tpl.steps);
+        setPlanning(true);
+        return;
+      }
       const c = await api<Conversation>("/api/conversations", {
         body: { kind: "group", agentIds: validIds, title: tpl.name, groupGoal: tpl.goal },
       });
@@ -103,10 +123,12 @@ export function NewTabDialog({ open, onClose }: { open: boolean; onClose: () => 
   }
 
   async function create() {
+    if (saving) return;
+    setSaving(true);
     setErr("");
     try {
       if (mode === "group") {
-        const c = await api<Conversation>("/api/conversations", { body: { kind: "group", agentIds: groupAgentIds, title, groupGoal } });
+        const c = await api<Conversation>("/api/conversations", { body: { kind: "group", agentIds: groupAgentIds, title, groupGoal, steps: planning ? steps : undefined } });
         openTab(c);
         onClose();
       } else {
@@ -116,14 +138,25 @@ export function NewTabDialog({ open, onClose }: { open: boolean; onClose: () => 
       }
     } catch (e) {
       setErr((e as Error).message);
-    }
+    } finally { setSaving(false); }
   }
   const agent = agents.find((a) => a.id === agentId);
   const canCreate = mode === "group" ? groupAgentIds.length >= 2 : !!agentId;
 
   return (
-    <Modal open={open} onClose={onClose}>
-      {creating ? (
+    <Modal open={open} onClose={onClose} width={planning || mode === "group" ? "max-w-2xl" : "max-w-lg"}>
+      {planning && steps ? (
+        <div className="animate-fade">
+          <h3 className="mb-5 pr-8 text-xl font-semibold">{t("plan.title")}</h3>
+          <PlanEditor members={groupAgentIds.map(id => agents.find(a => a.id === id)).filter((a): a is Agent => !!a)}
+            goal={groupGoal} setGoal={setGroupGoal} steps={steps} setSteps={setSteps} />
+          {err && <p role="alert" className="mt-3 text-sm text-red-700">{err}</p>}
+          <div className="sticky -bottom-7 mt-5 flex justify-end gap-2 border-t border-line bg-white py-4">
+            <Button disabled={saving} onClick={() => setPlanning(false)}>{t("common.back")}</Button>
+            <Button variant="primary" disabled={saving || !!planProblem(groupGoal, steps, groupAgentIds)} onClick={create}>{t("plan.save")}</Button>
+          </div>
+        </div>
+      ) : creating ? (
         <div className="animate-fade">
           <h3 className="mb-6 text-xl font-semibold tracking-tight">{t("newTab.newAssistant")}</h3>
           <AssistantFields value={aDraft} onChange={setADraft} />
@@ -138,6 +171,7 @@ export function NewTabDialog({ open, onClose }: { open: boolean; onClose: () => 
                   const a: Agent = await saveAssistant(aDraft, null);
                   await refresh();
                   setAgentId(a.id);
+                  setSteps(null);
                   setGroupAgentIds((prev) => (prev.includes(a.id) ? prev : [...prev, a.id]));
                   setCreating(false);
                   setErr("");
@@ -152,7 +186,7 @@ export function NewTabDialog({ open, onClose }: { open: boolean; onClose: () => 
         </div>
       ) : (
         <div className="animate-fade">
-          <div className="flex items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-3 pr-9">
             <h3 className="text-xl font-semibold tracking-tight">{mode === "group" ? t("newTab.newGroupTitle") : t("newTab.newChatTitle")}</h3>
             <Segmented
               value={mode}
@@ -217,15 +251,16 @@ export function NewTabDialog({ open, onClose }: { open: boolean; onClose: () => 
                 placeholder={mode === "group" ? t("newTab.titlePlaceholderGroup") : agent ? t("onboarding.chatWithTitle", { name: agent.name }) : t("newTab.titlePlaceholderDefault")}
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && canCreate && create()}
+                onKeyDown={(e) => e.key === "Enter" && mode === "direct" && canCreate && create()}
               />
             </Field>
             {mode === "group" ? (
               <>
-                <Field label={t("newTab.groupGoalLabel")} hint={t("newTab.groupGoalHint")}>
+                <Field label={t("newTab.groupGoalLabel")}>
                   <TextArea
                     className="min-h-20 text-[13px]"
-                    placeholder={t("newTab.groupGoalPlaceholder")}
+                    placeholder={t("plan.example")}
+                    maxLength={MAX_GOAL}
                     value={groupGoal}
                     onChange={(e) => setGroupGoal(e.target.value)}
                   />
@@ -235,7 +270,7 @@ export function NewTabDialog({ open, onClose }: { open: boolean; onClose: () => 
                     <span className="text-[13px] font-medium text-muted">{t("newTab.pickMembersLabel")}</span>
                     <span className="text-xs text-faint">{t("newTab.selectedCount", { count: groupAgentIds.length })}</span>
                   </div>
-                  <div className="-mx-2 max-h-56 space-y-0.5 overflow-y-auto">
+                  <div className="-mx-2 max-h-64 space-y-0.5 overflow-y-auto">
                     {agents.map((a) => {
                       const orderIdx = groupAgentIds.indexOf(a.id);
                       const picked = orderIdx >= 0;
@@ -244,7 +279,7 @@ export function NewTabDialog({ open, onClose }: { open: boolean; onClose: () => 
                           key={a.id}
                           className={cx("flex items-center gap-2 rounded-2xl px-2 py-2", picked ? "bg-hover" : "hover:bg-hover/60")}
                         >
-                          <button type="button" onClick={() => toggleGroupAgent(a.id)} className="flex min-w-0 flex-1 items-center gap-3 text-left cursor-pointer">
+                          <button type="button" aria-pressed={picked} onClick={() => toggleGroupAgent(a.id)} className="flex min-w-0 flex-1 items-center gap-3 text-left cursor-pointer">
                             <span
                               className={cx(
                                 "grid size-5 shrink-0 place-items-center rounded-full text-[11px] font-semibold transition-all",
@@ -302,11 +337,14 @@ export function NewTabDialog({ open, onClose }: { open: boolean; onClose: () => 
             )}
           </div>
           {err && <p className="mt-4 text-sm text-red-600">{err}</p>}
-          <div className="mt-8 flex justify-end gap-2">
+          <div className="sticky -bottom-7 mt-5 flex flex-wrap justify-end gap-2 bg-white py-4">
             <Button onClick={onClose}>{t("common.cancel")}</Button>
-            <Button variant="primary" disabled={!canCreate} onClick={create}>
-              {mode === "group" ? <><Users size={14} /> {t("newTab.createGroup")}</> : t("newTab.open")}
-            </Button>
+            {mode === "group" ? <>
+              <Button disabled={!canCreate || saving} onClick={create}>{t("plan.chat")}</Button>
+              <Button variant="primary" disabled={!canCreate || saving} onClick={() => {
+                setErr(""); setSteps(steps ?? suggestSteps(groupAgentIds, t)); setPlanning(true);
+              }}><Users size={14} />{t("plan.create")}</Button>
+            </> : <Button variant="primary" disabled={!canCreate || saving} onClick={create}>{t("newTab.open")}</Button>}
           </div>
         </div>
       )}

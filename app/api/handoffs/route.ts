@@ -1,3 +1,4 @@
+import { normalizeLocale, t } from "@/core/i18n";
 import * as repo from "@/server/repo";
 import { handle, ok } from "@/server/http";
 
@@ -8,14 +9,17 @@ export const POST = handle(async (req) => {
     targetConversationId?: string; newTab?: { agentId: string; title?: string };
   };
   if (!b.idempotencyKey) throw new Error("缺少幂等键");
+  if ((b.task?.length ?? 0) > 500 || (b.content?.length ?? 0) > 60_000) {
+    throw new Error(t(normalizeLocale(repo.getSetting("locale")), "handoff.limit"));
+  }
   const r = repo.deliverHandoff({
     idempotencyKey: b.idempotencyKey,
     sourceConversationId: b.sourceConversationId,
     targetConversationId: b.targetConversationId || undefined,
     newTab: b.targetConversationId ? undefined : b.newTab,
     sourceMessageIds: b.sourceMessageIds ?? [],
-    task: (b.task ?? "").slice(0, 500),
-    content: (b.content ?? "").slice(0, 60000),
+    task: b.task ?? "",
+    content: b.content ?? "",
   });
   return ok({ ...r, conversation: repo.getConversation(r.targetConversationId) });
 });

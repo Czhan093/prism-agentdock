@@ -3,7 +3,7 @@ import { handle, ok, type Ctx } from "@/server/http";
 
 export const PUT = handle(async (req, { params }: Ctx) => {
   const { id } = await params;
-  const b = (await req.json()) as { name: string; goal?: string; agentIds: string[] };
+  const b = (await req.json()) as Parameters<typeof repo.saveGroupTemplate>[1];
   return ok(repo.saveGroupTemplate(id, b));
 });
 

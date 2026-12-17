@@ -44,6 +44,7 @@ describe("Run 终态 (R6)", () => {
   });
   it("R3：必需资料超预算时发送前拒绝，不写入用户消息", () => {
     const c = conv();
+    repo.setSetting("locale", "zh-CN");
     const src = conv();
     repo.deliverHandoff({ idempotencyKey: "big", sourceConversationId: src.id, targetConversationId: c.id, sourceMessageIds: [], task: "", content: "研".repeat(16000) });
     expect(() => runs.startRun({ conversationId: c.id, content: "继续", clientRequestId: "r9", memoryIds: [] })).toThrow(/超过输入预算/);

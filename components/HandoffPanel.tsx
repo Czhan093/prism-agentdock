@@ -3,12 +3,11 @@ import { useEffect, useMemo, useState } from "react";
 import { ArrowRight, Check, Loader2, Sparkles, X } from "lucide-react";
 import type { Conversation, Message } from "@/core/types";
 import { estimateTokens } from "@/core/tokens";
-import { DEFAULT_INPUT_BUDGET } from "@/core/context";
 import { api, rid } from "@/lib/api";
 import { useStore } from "@/lib/store";
 import { useI18n, type MessageKey } from "@/lib/i18n";
 import { AgentPicker } from "./NewTabDialog";
-import { Avatar, Button, Field, IconButton, Input, Segmented, TextArea, cx } from "./ui";
+import { Avatar, Button, Field, IconButton, Input, Modal, Segmented, TextArea, cx } from "./ui";
 
 function draftFrom(
   msgs: Message[],
@@ -27,7 +26,7 @@ function draftFrom(
 }
 
 export function HandoffPanel({ source, onClose }: { source: Conversation; onClose: () => void }) {
-  const { conversations, agents, messages, openTab, setActive, loadMessages, showToast } = useStore();
+  const { inputBudget, conversations, agents, messages, openTab, setActive, loadMessages, showToast } = useStore();
   const { t } = useI18n();
   const all = useMemo(() => (messages[source.id] ?? []).filter((m) => m.content.trim() && m.status !== "streaming"), [messages, source.id]);
   const lastAssistant = [...all].reverse().find((m) => m.role === "assistant");
@@ -43,6 +42,8 @@ export function HandoffPanel({ source, onClose }: { source: Conversation; onClos
   const [busy, setBusy] = useState(false);
   const [summarizing, setSummarizing] = useState(false);
   const [summaryModel, setSummaryModel] = useState<string | null>(null);
+  const [review, setReview] = useState<{ original: string; task: string; summary: string; model: string; demo: boolean } | null>(null);
+  const [undo, setUndo] = useState<{ content: string; selected: Set<string>; model: string | null } | null>(null);
   const [err, setErr] = useState("");
   const [key] = useState(rid); // 同一草稿重复提交不会重复投递
 
@@ -51,13 +52,11 @@ export function HandoffPanel({ source, onClose }: { source: Conversation; onClos
     setSummarizing(true);
     setErr("");
     try {
-      const r = await api<{ summary: string; model: string }>("/api/handoffs/summarize", {
+      const r = await api<{ summary: string; model: string; demo: boolean }>("/api/handoffs/summarize", {
         body: { sourceConversationId: source.id, content, task },
       });
-      setEdited(true);
-      setContent(r.summary);
-      setSummaryModel(r.model);
-      showToast(t("handoff.aiSummarizedToast", { model: r.model }));
+      // A response belongs to the submitted draft only. Never overwrite live edits.
+      setReview({ original: content, task, summary: r.summary, model: r.model, demo: r.demo });
     } catch (e) {
       setErr((e as Error).message);
     } finally {
@@ -72,13 +71,14 @@ export function HandoffPanel({ source, onClose }: { source: Conversation; onClos
     if (!edited) setContent(draftFrom(all.filter((m) => selected.has(m.id)), source.snapshot.name, t));
   }, [selected, all, edited, source.snapshot.name, t]);
 
-  const toggle = (id: string) =>
-    setSelected((s) => {
-      const n = new Set(s);
-      if (n.has(id)) n.delete(id);
-      else n.add(id);
-      return n;
-    });
+  function changeSelection(next: Set<string>) {
+    if (edited && !window.confirm(t("handoff.replace"))) return;
+    if (edited) setUndo({ content, selected, model: summaryModel });
+    setReview(null);
+    setSummaryModel(null);
+    setEdited(false);
+    setSelected(next);
+  }
 
   async function deliver() {
     setBusy(true);
@@ -186,12 +186,12 @@ export function HandoffPanel({ source, onClose }: { source: Conversation; onClos
               <span className="text-[13px] font-medium text-muted">{t("handoff.selectMessages", { count: selected.size })}</span>
               <span className="flex gap-1">
                 {lastAssistant && (
-                  <Button variant="quiet" onClick={() => { setEdited(false); setSelected(new Set([lastAssistant.id])); }}>
+                  <Button variant="quiet" onClick={() => changeSelection(new Set([lastAssistant.id]))}>
                     {t("handoff.latestReply")}
                   </Button>
                 )}
-                <Button variant="quiet" onClick={() => { setEdited(false); setSelected(new Set(all.map((m) => m.id))); }}>{t("handoff.selectAll")}</Button>
-                <Button variant="quiet" onClick={() => { setEdited(false); setSelected(new Set()); }}>{t("common.clear")}</Button>
+                <Button variant="quiet" onClick={() => changeSelection(new Set(all.map((m) => m.id)))}>{t("handoff.selectAll")}</Button>
+                <Button variant="quiet" onClick={() => changeSelection(new Set())}>{t("common.clear")}</Button>
               </span>
             </div>
             <div className="-mx-2 max-h-56 overflow-y-auto">
@@ -200,7 +200,12 @@ export function HandoffPanel({ source, onClose }: { source: Conversation; onClos
                 <button
                   key={m.id}
                   type="button"
-                  onClick={() => { setEdited(false); toggle(m.id); }}
+                  onClick={() => {
+                    const next = new Set(selected);
+                    if (next.has(m.id)) next.delete(m.id);
+                    else next.add(m.id);
+                    changeSelection(next);
+                  }}
                   className="press flex w-full items-start gap-3 rounded-xl px-2 py-2 text-left hover:bg-hover/70 cursor-pointer"
                 >
                   <span className={cx("mt-0.5 grid size-4 shrink-0 place-items-center rounded-full transition-all duration-200", selected.has(m.id) ? "bg-ink text-white" : "ring-1 ring-faint")}>
@@ -218,7 +223,7 @@ export function HandoffPanel({ source, onClose }: { source: Conversation; onClos
           </section>
 
           <Field label={t("handoff.taskLabel")} hint={t("handoff.taskHint")}>
-            <Input placeholder={t("handoff.taskPlaceholder")} value={task} onChange={(e) => setTask(e.target.value)} />
+            <Input placeholder={t("handoff.taskPlaceholder")} value={task} onChange={(e) => { setReview(null); setTask(e.target.value); }} />
           </Field>
 
           <Field
@@ -228,16 +233,13 @@ export function HandoffPanel({ source, onClose }: { source: Conversation; onClos
                 {t("handoff.tokensEst", { count: estimateTokens(content) })}
                 {summaryModel ? t("handoff.summarizedBy", { model: summaryModel }) : t("handoff.directExcerpt")}
                 {edited && !summaryModel && t("handoff.manuallyEdited")}
-                {estimateTokens(content) > DEFAULT_INPUT_BUDGET * 0.6 && (
-                  <span className="block text-amber-600">{t("handoff.largeWarning", { budget: DEFAULT_INPUT_BUDGET })}</span>
+                {estimateTokens(content) > inputBudget * 0.6 && (
+                  <span className="block text-amber-600">{t("handoff.largeWarning", { budget: inputBudget })}</span>
                 )}
                 {edited && (
                   <button
                     className="ml-2 text-ink underline underline-offset-2 cursor-pointer"
-                    onClick={() => {
-                      setEdited(false);
-                      setSummaryModel(null);
-                    }}
+                    onClick={() => changeSelection(new Set(selected))}
                   >
                     {t("handoff.restoreExcerpt")}
                   </button>
@@ -256,10 +258,22 @@ export function HandoffPanel({ source, onClose }: { source: Conversation; onClos
               className="min-h-40 max-h-80 text-[13px]"
               value={content}
               onChange={(e) => {
+                setReview(null);
+                setSummaryModel(null);
                 setEdited(true);
                 setContent(e.target.value);
               }}
             />
+            {undo && (
+              <Button variant="quiet" className="mt-1" onClick={() => {
+                setSelected(undo.selected);
+                setEdited(true);
+                setContent(undo.content);
+                setSummaryModel(undo.model);
+                setUndo(null);
+                setReview(null);
+              }}>{t("handoff.undo")}</Button>
+            )}
           </Field>
         </div>
 
@@ -278,7 +292,7 @@ export function HandoffPanel({ source, onClose }: { source: Conversation; onClos
                 <span className="text-amber-600">{t("handoff.notSelected")}</span>
               )}
             </div>
-            <Button variant="primary" className="shrink-0" disabled={!canSend || busy} onClick={deliver}>
+            <Button variant="primary" className="shrink-0" disabled={!canSend || busy || summarizing} onClick={deliver}>
               {busy ? <Loader2 size={15} className="animate-spin" /> : null}
               {targetLabel ? t("handoff.deliverBtn", { name: targetLabel.agent }) : t("handoff.deliverBtnFallback")} <ArrowRight size={15} />
             </Button>
@@ -286,6 +300,30 @@ export function HandoffPanel({ source, onClose }: { source: Conversation; onClos
           <p className="mt-2 text-[11px] text-faint">{t("handoff.footerNote")}</p>
         </footer>
       </aside>
+      {review && review.original === content && review.task === task && (
+        <Modal open width="max-w-4xl" onClose={() => setReview(null)}>
+          <h2 className="mb-4 pr-8 text-lg font-semibold">{t("handoff.summarizedBy", { model: review.model })}</h2>
+          {review.demo && <p className="mb-3 text-sm text-amber-800">{t("handoff.demo")}</p>}
+          <div className="grid gap-4 sm:grid-cols-2">
+            {[[t("handoff.contentLabel"), review.original], [t("handoff.aiSummarize"), review.summary]].map(([label, body]) => (
+              <section key={label} className="min-w-0">
+                <h3 className="mb-2 text-xs font-medium text-muted">{label}</h3>
+                <div className="max-h-[48vh] overflow-auto whitespace-pre-wrap break-words rounded-2xl bg-hover/60 p-4 text-sm leading-relaxed">{body}</div>
+              </section>
+            ))}
+          </div>
+          <div className="mt-5 flex justify-end gap-2">
+            <Button variant="quiet" onClick={() => setReview(null)}>{t("common.cancel")}</Button>
+            <Button variant="primary" disabled={!review.summary.trim()} onClick={() => {
+              setUndo({ content, selected, model: summaryModel });
+              setEdited(true);
+              setContent(review.summary);
+              setSummaryModel(review.model);
+              setReview(null);
+            }}>{t("handoff.useSummary")}</Button>
+          </div>
+        </Modal>
+      )}
     </div>
   );
 }

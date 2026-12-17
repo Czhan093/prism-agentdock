@@ -114,7 +114,7 @@ async function main() {
   const r3 = await app.ev(`${API}
     await api("/api/handoffs",{idempotencyKey:"big",sourceConversationId:"${ids.c1}",targetConversationId:"${ids.c2}",sourceMessageIds:[],task:"",content:"研".repeat(16000)});
     const r=await sendMsg("${ids.c2}","继续","big-1"); const j=await r.json(); return {status:r.status,err:j.error}`);
-  record("超预算交接资料：发送前拒绝并提示", r3.status === 400 && /超过输入预算/.test(r3.err), r3.err?.slice(0, 60));
+  record("超预算交接资料：发送前拒绝并提示", r3.status === 400 && /exceeds the input budget/.test(r3.err), r3.err?.slice(0, 60));
   await app.ev(`${API} const ms=(await api("/api/conversations/${ids.c2}")).messages; const h=ms.filter(m=>m.role==="handoff").at(-1); await api("/api/messages/"+h.id,{excluded:true},"PATCH"); return 1`);
 
   // R1：生成中刷新 → 恢复运行态、可停止、收敛
@@ -122,19 +122,19 @@ async function main() {
   await app.send("Page.reload");
   await sleep(500);
   const r1 = await app.ev(`
-    for(let i=0;i<40&&!document.querySelector('[aria-label="停止生成"]');i++) await new Promise(r=>setTimeout(r,100));
-    const tab=[...document.querySelectorAll("nav[aria-label=会话标签] button")].find(b=>b.textContent.includes("调研"));
+    for(let i=0;i<40&&!document.querySelector('[data-stop-generation]');i++) await new Promise(r=>setTimeout(r,100));
+    const tab=[...document.querySelectorAll("nav[data-conversation-tabs] button")].find(b=>b.textContent.includes("调研"));
     tab?.click(); await new Promise(r=>setTimeout(r,400));
-    const stop=document.querySelector('[aria-label="停止生成"]'); const had=!!stop; stop?.click();
-    for(let i=0;i<50&&document.querySelector('[aria-label="停止生成"]');i++) await new Promise(r=>setTimeout(r,100));
+    const stop=document.querySelector('[data-stop-generation]'); const had=!!stop; stop?.click();
+    for(let i=0;i<50&&document.querySelector('[data-stop-generation]');i++) await new Promise(r=>setTimeout(r,100));
     const H={"x-aw-client":"1"}; const ms=(await (await fetch("/api/conversations/${ids.c1}",{headers:H})).json()).messages;
     const last=ms.at(-1); const ids=ms.map(m=>m.id);
-    return {had, status:last.status, uniq:new Set(ids).size===ids.length, stopGone:!document.querySelector('[aria-label="停止生成"]')}`);
+    return {had, status:last.status, uniq:new Set(ids).size===ids.length, stopGone:!document.querySelector('[data-stop-generation]')}`);
   record("刷新后恢复生成状态并可停止，消息不重复 (R1)", r1.had && r1.status === "cancelled" && r1.uniq && r1.stopGone, JSON.stringify(r1));
 
   // R4：草稿按 Tab 保持
   const r4 = await app.ev(`
-    const tabs=[...document.querySelectorAll("nav[aria-label=会话标签] button")]; const A=tabs.find(b=>b.textContent.includes("调研")); const B=tabs.find(b=>b.textContent.includes("设计"));
+    const tabs=[...document.querySelectorAll("nav[data-conversation-tabs] button")]; const A=tabs.find(b=>b.textContent.includes("调研")); const B=tabs.find(b=>b.textContent.includes("设计"));
     A.click(); await new Promise(r=>setTimeout(r,300));
     const ta=document.querySelector("textarea"); const set=Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set;
     set.call(ta,"A 的草稿"); ta.dispatchEvent(new Event("input",{bubbles:true}));
@@ -162,7 +162,7 @@ async function main() {
   app = await launch(9342);
   const re = await app.ev(`${API} const b=await api("/api/bootstrap"); const ms=(await api("/api/conversations/${ids.c2}")).messages; return {onboarded:b.onboarded,convs:b.conversations.length,last:ms.at(-1).status,count:ms.length}`);
   record("重启后历史与设置恢复，生成中退出的回答标为中断", re.onboarded && re.convs === 3 && ["interrupted", "complete"].includes(re.last), JSON.stringify(re));
-  const ui = await app.ev(`for(let i=0;i<100&&document.querySelectorAll("nav[aria-label=会话标签] button").length===0;i++) await new Promise(r=>setTimeout(r,100)); return document.querySelectorAll("nav[aria-label=会话标签] button").length`);
+  const ui = await app.ev(`for(let i=0;i<100&&document.querySelectorAll("nav[data-conversation-tabs] button").length===0;i++) await new Promise(r=>setTimeout(r,100)); return document.querySelectorAll("nav[data-conversation-tabs] button").length`);
   record("再次打开直接进入首页（非引导页）", ui >= 3, `Tab 数 ${ui}`);
   const dataOk = fs.existsSync(`${userData}\\data\\workspace.db`);
   record("数据写入 userData 而非安装目录", dataOk, `${userData}\\data\\workspace.db`);

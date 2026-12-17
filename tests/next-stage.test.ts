@@ -159,6 +159,7 @@ describe("2. 可选系统加密记住密钥（DPAPI 保险库协议）与专用�
     expect("model" in a2 && a2.model).toBe("mock-cheap");
 
     // AI 提炼交接摘要接口也走辅助模型，并记录 handoff 用量
+    repo.setSetting("locale", "zh-CN");
     const res = await handoffSummarize.POST(
       new Request("http://127.0.0.1/api/handoffs/summarize", {
         method: "POST",

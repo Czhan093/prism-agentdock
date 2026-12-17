@@ -94,7 +94,23 @@ export interface GroupParticipant {
   position: number;
 }
 
+export interface TeamStep {
+  agentId: string;
+  role: string;
+  task: string;
+}
+export interface TeamPlan {
+  id: string;
+  steps: (TeamStep & { key: string })[];
+}
+export interface PlanRequest {
+  id: string;
+  from: number;
+  scope: "one" | "remaining";
+}
+
 export interface Conversation {
+  teamPlan?: TeamPlan;
   id: string;
   workspaceId: string;
   kind: ConversationKind;
@@ -133,6 +149,7 @@ export interface Usage {
 
 /** 常用协作小组模板：一键拉起固定团队和目标 */
 export interface GroupTemplate {
+  steps?: TeamStep[];
   id: string;
   name: string;
   goal: string;
@@ -184,6 +201,7 @@ export interface ToolCallRecord {
 }
 
 export interface MessageMeta {
+  planStep?: { key: string; index: number; role: string; task: string };
   /** 本次回答用到的长期记忆：自动调用的记忆数量、是否参考了较早对话的摘要 */
   memoryUsed?: { recalled: number; summary: boolean };
   /** 用户把这条消息移出上下文：之后不发送给模型，也不参与摘要整理；原文仍保存、可随时放回（资料卡用 handoff.excluded） */
@@ -196,6 +214,8 @@ export interface MessageMeta {
   toolCalls?: ToolCallRecord[];
   handoff?: HandoffMeta;
   usage?: Usage;
+  /** Per-request estimates and usage, without duplicating prompt text or credentials. */
+  requests?: { estimatedInput: number; budget: number; tools: string[]; usage?: Usage }[];
   model?: string;
   error?: string;
   trimmedCount?: number;
@@ -237,6 +257,7 @@ export interface ChatTurn {
 }
 
 export interface BuiltContext {
+  groupSpeaker?: { name: string; english: boolean };
   system: string;
   turns: ChatTurn[];
   estimatedInputTokens: number;

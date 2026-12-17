@@ -2,7 +2,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { buildGroupContext, parseMentions } from "@/core/context";
+import { buildGroupContext, parseMentions, requiredInputTokens } from "@/core/context";
 import { streamChat } from "@/server/providers";
 import type { Message, ProviderConnection } from "@/core/types";
 
@@ -169,6 +169,76 @@ describe("安全与流式兼容修复", () => {
 });
 
 describe("协作群聊（上下文、接力推进、监督取消与交接）", () => {
+  function novaGroup(title: string) {
+    const { a1, a2 } = makeMockAgents();
+    const ids = [a1, a2].map((a, i) => repo.saveAgent(a.id, {
+      ...repo.agentConfigOf(a), name: i ? "Nova QA Copy" : "Nova QA", persona: "Check the evidence.",
+    }).id);
+    return repo.createGroupConversation({ title, agentIds: ids });
+  }
+
+  it("matches the longest member at each @, preserving separate mentions in order", () => {
+    const { participants } = novaGroup("Prefixes");
+    const [short, long] = participants.map(p => p.agentId);
+    expect(parseMentions("@Nova QA Copy", participants)).toEqual([long]);
+    expect(parseMentions("@nova qa copy, @Nova QA Copy!", participants)).toEqual([long]);
+    expect(parseMentions("@Nova QA Copy，@Nova QA，@Nova QA Copy", participants)).toEqual([long, short]);
+    expect(parseMentions("@Nova QA first @Nova QA Copy", participants)).toEqual([short, long]);
+    expect(parseMentions("@all", participants)).toEqual([short, long]);
+    const named = participants.map((p, i) => ({ ...p, snapshot: { ...p.snapshot, name: i ? "All Star" : "Allie" } }));
+    expect(parseMentions("@All Star please review", named)).toEqual([long]);
+    expect(parseMentions("@ALL: review", named)).toEqual([short, long]);
+  });
+
+  it("attributes each turn to the snapshot speaker, without billing the relay coordinator", async () => {
+    const g = novaGroup("Relay accounting");
+    const before = repo.usageSummary().reduce((sum, r) => sum + r.runs, 0);
+    const [short, long] = g.participants.map(p => p.agentId);
+    for (const ids of [[long], [long, short]]) {
+      const run = runs.startGroupRelay({
+        conversationId: g.id, clientRequestId: crypto.randomUUID(),
+        userMessage: { content: "Review" }, speakerAgentIds: ids,
+      });
+      await new Promise<void>(resolve => run.subscribe(e => { if (e.type === "relay_done") resolve(); }));
+    }
+    const logs = repo.recentRuns(100).filter(r => r.conversation === g.title);
+    expect(logs).toHaveLength(3);
+    expect.soft(logs.filter(r => r.purpose === "group-turn").map(r => r.assistant).sort()).toEqual(["Nova QA", "Nova QA Copy"]);
+    expect.soft(logs.filter(r => r.model === "mock-1" && r.purpose === "group").map(r => r.assistant)).toEqual(["Nova QA Copy"]);
+    expect(repo.usageSummary().reduce((sum, r) => sum + r.runs, 0) - before).toBe(3);
+  }, 15000);
+
+  it("keeps legacy turns unattributed and counts actual models named group-relay", () => {
+    const g = novaGroup("Legacy");
+    const turnId = repo.recordBackgroundRun({ conversationId: g.id, model: "group-relay", purpose: "group-turn", status: "complete", usage: null, error: null });
+    expect(repo.recentRuns(100).find(r => r.id === turnId)?.assistant).toBeNull();
+    expect(repo.usageSummary().find(r => r.model === "group-relay")?.runs).toBe(1);
+  });
+
+  it("uses English for group context labels and demo replies, preserving the original user text", async () => {
+    const g = novaGroup("English demo");
+    const { planContext } = await import("@/server/context-plan");
+    const content = "Review this draft.";
+    const turn = repo.insertMessage({ conversationId: g.id, role: "user", content, status: "complete", runId: null, meta: {} });
+    const plan = () => planContext(g, [turn], [], g.participants[1], "Discuss").ctx;
+    repo.setSetting("locale", "zh-CN");
+    expect(plan().turns[0].content).toContain("【用户】");
+    repo.setSetting("locale", "en");
+    const ctx = plan();
+    const speaker = g.participants[1];
+    const estimate = requiredInputTokens(speaker.snapshot, [], [], content, {
+      speaker, participants: g.participants, goal: g.groupGoal, english: true,
+    });
+    expect(estimate).toBe(planContext(g, [turn], [], speaker).ctx.estimatedInputTokens);
+    expect.soft(ctx.system + ctx.turns[0].content).not.toMatch(/\p{Script=Han}/u);
+    expect(ctx.turns[0].content).toContain(content);
+    const run = runs.startGroupRelay({ conversationId: g.id, clientRequestId: "en-demo", speakerAgentIds: [g.participants[1].agentId] });
+    await new Promise<void>(resolve => run.subscribe(e => { if (e.type === "relay_done") resolve(); }));
+    const reply = repo.listMessages(g.id).at(-1)!.content;
+    expect(reply).toContain("I am **Nova QA Copy**");
+    expect(reply).toContain(content);
+    expect(reply).not.toMatch(/\p{Script=Han}/u);
+  });
   it("parseMentions 按出现顺序解析 @提及，支持 @所有人", () => {
     const { a1, a2 } = makeMockAgents();
     const g = repo.createGroupConversation({ title: "测试群", agentIds: [a1.id, a2.id] });

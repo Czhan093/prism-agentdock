@@ -2,6 +2,7 @@
 import { create } from "zustand";
 import type { Agent, Conversation, GroupTemplate, McpServerConfig, Memory, Message, ModelConfig, Persona, PersonaTemplate, ProviderConnection, ProviderKind, ToolsSettings } from "@/core/types";
 import { DEFAULT_LOCALE, localeInfo, normalizeLocale, t, type Locale } from "@/core/i18n";
+import { DEFAULT_INPUT_BUDGET } from "@/core/context";
 import { DEFAULT_TOOLS_SETTINGS } from "@/core/tools";
 import { api, rid } from "./api";
 
@@ -68,6 +69,7 @@ interface Bootstrap {
   locale?: Locale;
   onboarded: boolean;
   onboardingDraft: OnboardingDraft | null;
+  inputBudget: number;
   workspaceId: string;
   providers: ProviderConnection[];
   models: ModelConfig[];
@@ -89,6 +91,7 @@ interface State {
   setLocale(locale: Locale): Promise<void>;
   onboarded: boolean;
   onboardingDraft: OnboardingDraft | null;
+  inputBudget: number;
   workspaceId: string;
   presets: Presets | null;
   providers: ProviderConnection[];
@@ -129,7 +132,7 @@ interface State {
   /** keepDraft：内容不是来自输入框（例如交接任务），发送时不移动、不清理输入框草稿 */
   send(conversationId: string, content: string, memoryIds?: string[], opts?: { keepDraft?: boolean; speakerAgentIds?: string[] }): Promise<void>;
   /** 群聊推进：点名某位成员发言，或按顺序推进 1–3 轮讨论 */
-  runGroupTurn(conversationId: string, opts: { speakerAgentIds?: string[]; rounds?: number; instruction?: string }): Promise<void>;
+  runGroupTurn(conversationId: string, opts: { speakerAgentIds?: string[]; rounds?: number; instruction?: string; plan?: import("@/core/types").PlanRequest }): Promise<void>;
   stop(conversationId: string): Promise<void>;
   showToast(t: string): void;
 }
@@ -167,6 +170,7 @@ export const useStore = create<State>((set, get) => {
   },
   onboarded: false,
   onboardingDraft: null,
+  inputBudget: DEFAULT_INPUT_BUDGET,
   workspaceId: "",
   presets: null,
   providers: [],
@@ -210,7 +214,7 @@ export const useStore = create<State>((set, get) => {
     const locale = normalizeLocale(b.locale);
     applyDocumentLang(locale);
     set({
-      ready: true, locale, onboarded: b.onboarded, onboardingDraft: b.onboardingDraft, workspaceId: b.workspaceId, presets: b.presets,
+      ready: true, locale, inputBudget: b.inputBudget ?? DEFAULT_INPUT_BUDGET, onboarded: b.onboarded, onboardingDraft: b.onboardingDraft, workspaceId: b.workspaceId, presets: b.presets,
       providers: b.providers, models: b.models, personas: b.personas, personaTemplates: b.personaTemplates,
       agents: b.agents, conversations: b.conversations,
       groupTemplates: b.groupTemplates ?? [],

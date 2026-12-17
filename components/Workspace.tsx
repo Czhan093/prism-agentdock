@@ -13,7 +13,7 @@ import { Avatar, Button, Dot, IconButton, cx } from "./ui";
 export function Workspace() {
   const { conversations, activeId, setActive, closeTab, running, toast, openTab } = useStore();
   const { t } = useI18n();
-  const [newTab, setNewTab] = useState(false);
+  const [newTab, setNewTab] = useState<"direct" | "group" | null>(null);
   const [handoff, setHandoff] = useState(false);
   const [sidebar, setSidebar] = useState(false);
   const tabs = useMemo(() => conversations.filter((c) => c.isOpen).sort((a, b) => a.position - b.position), [conversations]);
@@ -28,7 +28,7 @@ export function Workspace() {
       if (!(e.ctrlKey || e.metaKey)) return;
       if (e.key.toLowerCase() === "t" || (e.altKey && e.key.toLowerCase() === "n")) {
         e.preventDefault();
-        setNewTab(true);
+        setNewTab("direct");
       } else if (/^[1-9]$/.test(e.key)) {
         const tab = tabs[Number(e.key) - 1];
         if (tab) {
@@ -53,15 +53,18 @@ export function Workspace() {
           <IconButton label={t("workspace.history")} onClick={() => setSidebar((v) => !v)} className={cx(sidebar && "text-ink bg-hover")}>
             <PanelLeft size={16} />
           </IconButton>
-          <nav aria-label={t("workspace.tabsLabel")} className="flex min-w-0 items-center gap-0.5 overflow-x-auto [scrollbar-width:none]">
+          <nav data-conversation-tabs aria-label={t("workspace.tabsLabel")} className="flex min-w-0 items-center gap-0.5 overflow-x-auto [scrollbar-width:none]">
             {tabs.map((tab, i) => (
               <TabItem key={tab.id} t={tab} index={i} active={tab.id === activeId} busy={!!running[tab.id]} onSelect={() => setActive(tab.id)} onClose={() => closeTab(tab.id)} />
             ))}
           </nav>
-          <IconButton label={t("workspace.newChatShortcut")} onClick={() => setNewTab(true)} className="shrink-0 hover:rotate-90 transition-transform duration-300">
+          <IconButton label={t("workspace.newChatShortcut")} onClick={() => setNewTab("direct")} className="shrink-0 hover:rotate-90 transition-transform duration-300">
             <Plus size={16} />
           </IconButton>
           <div className="ml-auto flex shrink-0 items-center gap-1 pl-3">
+            <Button variant="quiet" data-new-team onClick={() => setNewTab("group")}>
+              <Users size={15} />{t("newTab.newGroupTitle")}
+            </Button>
             {active && (
               <Button variant="ghost" onClick={() => setHandoff(true)} title={t("workspace.handoffTooltip")}>
                 <Share2 size={14} /> {t("workspace.handoff")}
@@ -78,7 +81,7 @@ export function Workspace() {
               <h2 className="text-2xl font-semibold tracking-tight">{t("workspace.noOpenTitle")}</h2>
               <p className="mt-2 text-sm text-muted">{conversations.length ? t("workspace.noOpenDescHasHistory") : t("workspace.noOpenDescEmpty")}</p>
               <div className="mt-8 flex gap-2">
-                <Button variant="primary" onClick={() => setNewTab(true)}>
+                <Button variant="primary" onClick={() => setNewTab("direct")}>
                   <Plus size={15} /> {t("workspace.newChat")}
                 </Button>
                 {conversations.length > 0 && !sidebar && (
@@ -92,8 +95,8 @@ export function Workspace() {
         </main>
       </div>
 
-      <NewTabDialog open={newTab} onClose={() => setNewTab(false)} />
-      {handoff && active && <HandoffPanel source={active} onClose={() => setHandoff(false)} />}
+      <NewTabDialog open={!!newTab} initialMode={newTab ?? "direct"} onClose={() => setNewTab(null)} />
+      {handoff && active && <HandoffPanel key={active.id} source={active} onClose={() => setHandoff(false)} />}
       {toast && (
         <div className="fixed top-5 left-1/2 z-50 -translate-x-1/2 rounded-full bg-ink px-4 py-2 text-sm text-white shadow-lg animate-pop">{toast}</div>
       )}

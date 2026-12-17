@@ -105,7 +105,7 @@ describe("v2 → v3 迁移（聊天草稿表）", () => {
     // 模拟停在 v2 的数据库
     const d = new DatabaseSync(path.join(dir, "workspace.db"));
     d.exec(
-      "DROP TABLE group_templates; DROP TABLE mcp_servers; DROP TABLE conversation_participants; ALTER TABLE conversations DROP COLUMN kind; ALTER TABLE conversations DROP COLUMN group_goal; DROP TABLE chat_drafts; DROP TABLE episodes; ALTER TABLE memories DROP COLUMN origin; ALTER TABLE memories DROP COLUMN episode_id; PRAGMA user_version = 2;"
+      "ALTER TABLE conversations DROP COLUMN team_plan; DROP TABLE group_templates; DROP TABLE mcp_servers; DROP TABLE conversation_participants; ALTER TABLE conversations DROP COLUMN kind; ALTER TABLE conversations DROP COLUMN group_goal; DROP TABLE chat_drafts; DROP TABLE episodes; ALTER TABLE memories DROP COLUMN origin; ALTER TABLE memories DROP COLUMN episode_id; PRAGMA user_version = 2;"
     );
     d.close();
     const db = openDatabase(dir);
@@ -125,7 +125,7 @@ describe("v3 → v4 迁移（记忆链）", () => {
     for (const f of fs.readdirSync(dir)) if (f.includes("backup")) fs.rmSync(path.join(dir, f));
     const d = new DatabaseSync(path.join(dir, "workspace.db"));
     d.exec(
-      "DROP TABLE group_templates; DROP TABLE mcp_servers; DROP TABLE conversation_participants; ALTER TABLE conversations DROP COLUMN kind; ALTER TABLE conversations DROP COLUMN group_goal; DROP TABLE episodes; ALTER TABLE memories DROP COLUMN origin; ALTER TABLE memories DROP COLUMN episode_id; PRAGMA user_version = 3;"
+      "ALTER TABLE conversations DROP COLUMN team_plan; DROP TABLE group_templates; DROP TABLE mcp_servers; DROP TABLE conversation_participants; ALTER TABLE conversations DROP COLUMN kind; ALTER TABLE conversations DROP COLUMN group_goal; DROP TABLE episodes; ALTER TABLE memories DROP COLUMN origin; ALTER TABLE memories DROP COLUMN episode_id; PRAGMA user_version = 3;"
     );
     d.prepare("INSERT INTO memories(id,scope,workspace_id,agent_id,content,created_at) VALUES('m-old','workspace','w1',NULL,'旧记忆','t')").run();
     d.close();
@@ -146,7 +146,7 @@ describe("v4 → v5 迁移（协作群聊）", () => {
     openDatabase(dir).close();
     for (const f of fs.readdirSync(dir)) if (f.includes("backup")) fs.rmSync(path.join(dir, f));
     const d = new DatabaseSync(path.join(dir, "workspace.db"));
-    d.exec("DROP TABLE group_templates; DROP TABLE mcp_servers; DROP TABLE conversation_participants; ALTER TABLE conversations DROP COLUMN kind; ALTER TABLE conversations DROP COLUMN group_goal; PRAGMA user_version = 4;");
+    d.exec("ALTER TABLE conversations DROP COLUMN team_plan; DROP TABLE group_templates; DROP TABLE mcp_servers; DROP TABLE conversation_participants; ALTER TABLE conversations DROP COLUMN kind; ALTER TABLE conversations DROP COLUMN group_goal; PRAGMA user_version = 4;");
     d.close();
     const db = openDatabase(dir);
     expect(ver(db)).toBe(SCHEMA_VERSION);
@@ -160,6 +160,28 @@ describe("v4 → v5 迁移（协作群聊）", () => {
   });
 });
 
+it("backs up v6 before adding optional plans and leaves old chats and templates intact", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aw-mig7-"));
+  makeV1(dir);
+  const old = openDatabase(dir);
+  old.exec(`ALTER TABLE conversations DROP COLUMN team_plan;
+    ALTER TABLE group_templates DROP COLUMN plan_steps;
+    INSERT INTO group_templates VALUES('g','Team','Goal','[]','t','t');
+    PRAGMA user_version = 6;`);
+  old.close();
+  const db = openDatabase(dir);
+  expect(ver(db)).toBe(7);
+  expect(db.prepare("SELECT name, plan_steps FROM group_templates").get()).toMatchObject({ name: "Team", plan_steps: null });
+  expect(db.prepare("SELECT team_plan FROM conversations").get()).toMatchObject({ team_plan: null });
+  db.close();
+  const file = fs.readdirSync(dir).find(f => f.startsWith("workspace.v6-backup-"))!;
+  const backup = new DatabaseSync(path.join(dir, file), { readOnly: true });
+  expect(ver(backup)).toBe(6);
+  expect(backup.prepare("SELECT name FROM group_templates").get()?.name).toBe("Team");
+  expect(backup.prepare("SELECT COUNT(*) n FROM messages").get()?.n).toBe(1);
+  backup.close();
+});
+
 describe("v5 → v6 迁移（小组模板与 MCP 插件表）", () => {
   it("升级前备份；新增 group_templates 与 mcp_servers 表；原数据不变", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aw-mig6-"));
@@ -167,7 +189,7 @@ describe("v5 → v6 迁移（小组模板与 MCP 插件表）", () => {
     openDatabase(dir).close();
     for (const f of fs.readdirSync(dir)) if (f.includes("backup")) fs.rmSync(path.join(dir, f));
     const d = new DatabaseSync(path.join(dir, "workspace.db"));
-    d.exec("DROP TABLE group_templates; DROP TABLE mcp_servers; PRAGMA user_version = 5;");
+    d.exec("ALTER TABLE conversations DROP COLUMN team_plan; DROP TABLE group_templates; DROP TABLE mcp_servers; PRAGMA user_version = 5;");
     d.close();
     const db = openDatabase(dir);
     expect(ver(db)).toBe(SCHEMA_VERSION);

@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { migrateV2 } from "./migrations";
 
-export const SCHEMA_VERSION = 6;
+export const SCHEMA_VERSION = 7;
 
 const MIGRATIONS: Record<number, string | ((db: DatabaseSync) => void)> = {
   1: `
@@ -106,6 +106,10 @@ const MIGRATIONS: Record<number, string | ((db: DatabaseSync) => void)> = {
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
   );
+  `,
+  7: `
+  ALTER TABLE conversations ADD COLUMN team_plan TEXT;
+  ALTER TABLE group_templates ADD COLUMN plan_steps TEXT;
   `,
 };
 

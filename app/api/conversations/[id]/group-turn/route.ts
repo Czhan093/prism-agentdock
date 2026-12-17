@@ -13,14 +13,16 @@ export const dynamic = "force-dynamic";
 export const POST = handle(async (req, { params }: Ctx) => {
   await ensureSecretsLoaded();
   const { id } = await params;
-  const b = (await req.json()) as { clientRequestId: string; speakerAgentIds?: string[]; rounds?: number; instruction?: string };
+  const b = (await req.json()) as { clientRequestId: string; speakerAgentIds?: string[]; rounds?: number; instruction?: string; plan?: import("@/core/types").PlanRequest };
   if (!b.clientRequestId) throw new Error("缺少请求标识");
   const conv = repo.getConversation(id);
   if (!conv) throw new Error("会话不存在");
   if (conv.kind !== "group") throw new Error("这不是协作群聊");
 
   let speakerAgentIds: string[] = [];
-  if (Array.isArray(b.speakerAgentIds) && b.speakerAgentIds.length) {
+  if (b.plan !== undefined) {
+    if (b.rounds !== undefined || b.speakerAgentIds !== undefined) throw new Error(repo.planError("plan.changed"));
+  } else if (Array.isArray(b.speakerAgentIds) && b.speakerAgentIds.length) {
     speakerAgentIds = b.speakerAgentIds;
   } else {
     const rounds = Math.max(1, Math.min(3, Number(b.rounds) || 1));
@@ -35,6 +37,7 @@ export const POST = handle(async (req, { params }: Ctx) => {
     clientRequestId: b.clientRequestId,
     speakerAgentIds,
     instruction: b.instruction,
+    plan: b.plan,
   });
 
   const enc = new TextEncoder();

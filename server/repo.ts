@@ -22,6 +22,9 @@ import type {
 import { hasSecret, isRemembered } from "./secrets";
 import { personaLengthError } from "@/core/personas";
 import { normalizeToolsSettings } from "@/core/tools";
+import type { TeamPlan, TeamStep } from "@/core/types";
+import { matchingPrefix, planProblem, MAX_GOAL } from "@/core/team-plan";
+import { normalizeLocale, t as translate, type MessageKey } from "@/core/i18n";
 
 type Row = Record<string, unknown>;
 function j<T>(s: unknown, d: T): T {
@@ -241,6 +244,7 @@ const toConv = (r: Row): Conversation => {
     snapshot: j<AgentConfig>(r.snapshot, {} as AgentConfig),
     title: String(r.title),
     groupGoal: String(r.group_goal ?? ""),
+    teamPlan: j<TeamPlan | undefined>(r.team_plan, undefined),
     participants: kind === "group" ? listParticipants(id) : [],
     isOpen: Number(r.is_open) === 1,
     position: Number(r.position),
@@ -267,7 +271,27 @@ export function createConversation(agentId: string, title: string): Conversation
     .run(id, defaultWorkspaceId(), agentId, a.revision, JSON.stringify(agentConfigOf(a)), title, "", nextPos(), t, t);
   return getConversation(id)!;
 }
-export function createGroupConversation(input: { title?: string; groupGoal?: string; agentIds: string[] }): Conversation {
+export function planError(key: MessageKey) {
+  return translate(normalizeLocale(getSetting("locale")), key);
+}
+
+function checkedSteps(goal: string, steps: TeamStep[], ids: string[]): TeamStep[] {
+  const problem = planProblem(goal, steps, ids);
+  if (problem) throw new Error(planError(problem));
+  return steps.map(s => ({ agentId: s.agentId, role: s.role.trim(), task: s.task.trim() }));
+}
+
+function savePlan(id: string, goal: string, steps: TeamStep[] | null, ids: string[], previous?: TeamPlan) {
+  let plan: TeamPlan | null = null;
+  if (steps !== null) {
+    const valid = checkedSteps(goal, steps, ids);
+    const keep = matchingPrefix(previous, valid);
+    plan = { id: uid(), steps: valid.map((step, i) => ({ ...step, key: i < keep ? previous!.steps[i].key : uid() })) };
+  }
+  db().prepare("UPDATE conversations SET team_plan=? WHERE id=?").run(plan ? JSON.stringify(plan) : null, id);
+}
+
+export function createGroupConversation(input: { title?: string; groupGoal?: string; agentIds: string[]; steps?: TeamStep[] }): Conversation {
   return tx(() => {
     const uniqueIds = [...new Set(input.agentIds.filter(Boolean))];
     if (uniqueIds.length < 2) throw new Error("协作群聊至少需要选择 2 位不同的助手");
@@ -279,8 +303,9 @@ export function createGroupConversation(input: { title?: string; groupGoal?: str
     const first = agents[0];
     const id = uid();
     const t = now();
-    const title = input.title?.trim().slice(0, 60) || `${agents.map((a) => a.name).slice(0, 3).join("、")} 协作群`;
-    const groupGoal = (input.groupGoal ?? "").trim().slice(0, 2000);
+    const title = input.title?.trim().slice(0, 60) || agents.slice(0, 3).map(a => a.name).join(" · ").slice(0, 60);
+    const groupGoal = (input.groupGoal ?? "").trim();
+    if (groupGoal.length > MAX_GOAL) throw new Error(planError("plan.needGoal"));
     db()
       .prepare(
         "INSERT INTO conversations(id,workspace_id,kind,agent_id,agent_revision,snapshot,title,group_goal,is_open,position,created_at,updated_at) VALUES(?,?,'group',?,?,?,?,?,1,?,?,?)"
@@ -290,19 +315,29 @@ export function createGroupConversation(input: { title?: string; groupGoal?: str
     agents.forEach((a, pos) => {
       ins.run(id, a.id, a.revision, JSON.stringify(agentConfigOf(a)), pos);
     });
+    if (input.steps !== undefined) savePlan(id, groupGoal, input.steps, uniqueIds);
     return getConversation(id)!;
   });
 }
 export function updateConversation(
   id: string,
-  patch: { title?: string; isOpen?: boolean; applyLatestAgent?: boolean; groupGoal?: string; participantAgentIds?: string[] }
+  patch: { title?: string; isOpen?: boolean; applyLatestAgent?: boolean; groupGoal?: string; participantAgentIds?: string[];
+    steps?: TeamStep[] | null; planId?: string | null; restart?: boolean }
 ) {
   return tx(() => {
     const c = getConversation(id);
     if (!c) throw new Error("会话不存在");
     if (patch.title !== undefined) db().prepare("UPDATE conversations SET title=? WHERE id=?").run(patch.title, id);
+    if (patch.steps !== undefined || (c.teamPlan && patch.groupGoal !== undefined)) {
+      if (c.kind !== "group" || hasActiveRun(id) || (c.teamPlan?.id ?? null) !== patch.planId) throw new Error(planError("plan.changed"));
+      const goal = patch.groupGoal?.trim() ?? c.groupGoal;
+      const steps = patch.steps === undefined ? c.teamPlan!.steps : patch.steps;
+      savePlan(id, goal, steps, patch.participantAgentIds ?? c.participants.map(p => p.agentId),
+        !patch.restart && goal === c.groupGoal ? c.teamPlan : undefined);
+    }
     if (patch.groupGoal !== undefined && c.kind === "group") {
-      db().prepare("UPDATE conversations SET group_goal=? WHERE id=?").run(patch.groupGoal.trim().slice(0, 2000), id);
+      if (patch.groupGoal.trim().length > MAX_GOAL) throw new Error(planError("plan.needGoal"));
+      db().prepare("UPDATE conversations SET group_goal=? WHERE id=?").run(patch.groupGoal.trim(), id);
     }
     if (patch.isOpen !== undefined) {
       const pos = patch.isOpen && !c.isOpen ? nextPos() : c.position;
@@ -311,6 +346,9 @@ export function updateConversation(
     if (patch.participantAgentIds !== undefined && c.kind === "group") {
       if (hasActiveRun(id)) throw new Error("这个群聊正在推进发言，完成或暂停后再调整成员");
       const uniqueIds = [...new Set(patch.participantAgentIds.filter(Boolean))];
+      if (patch.steps === undefined && c.teamPlan?.steps.some(s => !uniqueIds.includes(s.agentId))) {
+        throw new Error(planError("plan.missing"));
+      }
       if (uniqueIds.length < 2) throw new Error("协作群聊至少保留 2 位成员");
       const existing = new Map(c.participants.map((p) => [p.agentId, p]));
       const nextList = uniqueIds.map((aid, pos) => {
@@ -571,6 +609,9 @@ export function createRun(r: { conversationId: string; clientRequestId: string; 
 export function finishRun(id: string, status: string, usage: unknown, error: string | null) {
   db().prepare("UPDATE runs SET status=?, usage=?, error=?, finished_at=? WHERE id=?").run(status, JSON.stringify(usage ?? null), error, now(), id);
 }
+// Multi-speaker parents coordinate the relay. Only their individual turns use a model.
+// Use the stored plan, since "group-relay" can also be a user-defined model ID.
+const RELAY_PARENT = "purpose='group' AND COALESCE(json_array_length(manifest,'$.speakers'),0)>1";
 export function usageSummary() {
   return db()
     .prepare(
@@ -578,7 +619,7 @@ export function usageSummary() {
        SUM(COALESCE(json_extract(usage,'$.inputTokens'),0)) AS input,
        SUM(COALESCE(json_extract(usage,'$.outputTokens'),0)) AS output,
        SUM(CASE WHEN json_extract(usage,'$.source')='actual' THEN 1 ELSE 0 END) AS actualRuns
-       FROM runs GROUP BY model ORDER BY runs DESC`
+       FROM runs WHERE NOT (${RELAY_PARENT}) GROUP BY model ORDER BY runs DESC`
     )
     .all() as { model: string; runs: number; input: number; output: number; actualRuns: number }[];
 }
@@ -587,8 +628,14 @@ export function recentRuns(limit: number) {
     .prepare(
       `SELECT r.id, r.status, r.purpose, r.model, r.error, r.created_at AS createdAt, r.finished_at AS finishedAt,
        json_extract(r.usage,'$.inputTokens') AS input, json_extract(r.usage,'$.outputTokens') AS output, json_extract(r.usage,'$.source') AS source,
-       c.title AS conversation, json_extract(c.snapshot,'$.name') AS assistant
-       FROM runs r LEFT JOIN conversations c ON c.id=r.conversation_id ORDER BY r.created_at DESC LIMIT ?`
+       c.title AS conversation,
+       CASE WHEN r.purpose='group-turn' THEN json_extract(r.manifest,'$.speaker.name')
+            WHEN r.purpose='group' AND json_array_length(r.manifest,'$.speakers')=1 THEN json_extract(r.manifest,'$.speakers[0]')
+            WHEN r.purpose!='group' THEN json_extract(c.snapshot,'$.name')
+       END AS assistant
+       FROM runs r LEFT JOIN conversations c ON c.id=r.conversation_id
+       WHERE NOT (${RELAY_PARENT} AND r.status='complete')
+       ORDER BY r.created_at DESC, r.rowid DESC LIMIT ?`
     )
     .all(limit) as Record<string, string | number | null>[];
 }
@@ -715,11 +762,11 @@ export function replaceSummary(conversationId: string, summary: string | null, o
   return saved;
 }
 /** 记录后台整理调用的用量（不占用会话的“生成中”状态） */
-export function recordBackgroundRun(r: { conversationId: string; model: string; purpose: string; status: string; usage: unknown; error: string | null }) {
+export function recordBackgroundRun(r: { conversationId: string; model: string; purpose: string; status: string; usage: unknown; error: string | null; manifest?: unknown }) {
   const id = uid();
   db()
     .prepare("INSERT INTO runs(id,conversation_id,client_request_id,status,purpose,model,usage,error,manifest,created_at,finished_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
-    .run(id, r.conversationId, `${r.purpose}-${id}`, r.status, r.purpose, r.model, JSON.stringify(r.usage ?? null), r.error, "[]", now(), now());
+    .run(id, r.conversationId, `${r.purpose}-${id}`, r.status, r.purpose, r.model, JSON.stringify(r.usage ?? null), r.error, JSON.stringify(r.manifest ?? []), now(), now());
   return id;
 }
 
@@ -756,6 +803,7 @@ export function setToolsSettings(next: ToolsSettings): ToolsSettings {
 
 // ---------- group templates ----------
 const toGroupTemplate = (r: Row): GroupTemplate => ({
+  steps: j<TeamStep[] | undefined>(r.plan_steps, undefined),
   id: String(r.id),
   name: String(r.name),
   goal: String(r.goal ?? ""),
@@ -770,23 +818,25 @@ export function getGroupTemplate(id: string): GroupTemplate | null {
   const r = db().prepare("SELECT * FROM group_templates WHERE id=?").get(id) as Row | undefined;
   return r ? toGroupTemplate(r) : null;
 }
-export function saveGroupTemplate(id: string | null, input: { name: string; goal?: string; agentIds: string[] }): GroupTemplate {
+export function saveGroupTemplate(id: string | null, input: { name: string; goal?: string; agentIds: string[]; steps?: TeamStep[] }): GroupTemplate {
   const name = input.name.trim().slice(0, 60);
   if (!name) throw new Error("请填写小组模板名称");
   const agentIds = [...new Set(input.agentIds.filter((aid) => !!getAgent(aid)))];
   if (agentIds.length < 2) throw new Error("小组模板至少需要 2 位有效助手");
-  const goal = (input.goal ?? "").trim().slice(0, 2000);
+  const goal = (input.goal ?? "").trim();
+  if (goal.length > MAX_GOAL) throw new Error(planError("plan.needGoal"));
+  const steps = input.steps === undefined ? null : JSON.stringify(checkedSteps(goal, input.steps, agentIds));
   const t = now();
   if (!id) {
     id = uid();
     db()
-      .prepare("INSERT INTO group_templates(id,name,goal,agent_ids,created_at,updated_at) VALUES(?,?,?,?,?,?)")
-      .run(id, name, goal, JSON.stringify(agentIds), t, t);
+      .prepare("INSERT INTO group_templates(id,name,goal,agent_ids,plan_steps,created_at,updated_at) VALUES(?,?,?,?,?,?,?)")
+      .run(id, name, goal, JSON.stringify(agentIds), steps, t, t);
   } else {
     if (!getGroupTemplate(id)) throw new Error("小组模板不存在");
     db()
-      .prepare("UPDATE group_templates SET name=?, goal=?, agent_ids=?, updated_at=? WHERE id=?")
-      .run(name, goal, JSON.stringify(agentIds), t, id);
+      .prepare("UPDATE group_templates SET name=?, goal=?, agent_ids=?, plan_steps=?, updated_at=? WHERE id=?")
+      .run(name, goal, JSON.stringify(agentIds), steps, t, id);
   }
   return getGroupTemplate(id)!;
 }

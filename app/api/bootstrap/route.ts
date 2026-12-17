@@ -1,3 +1,4 @@
+import { inputBudget } from "@/server/memory-chain";
 import * as repo from "@/server/repo";
 import { handle, ok } from "@/server/http";
 import { PROVIDER_PRESETS } from "@/server/providers";
@@ -18,6 +19,7 @@ function draft() {
 export const GET = handle(async () => {
   await ensureSecretsLoaded();
   return ok({
+    inputBudget: inputBudget(),
     locale: normalizeLocale(repo.getSetting("locale")),
     onboarded: repo.getSetting("onboarded") === "1",
     onboardingDraft: draft(),

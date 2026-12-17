@@ -5,12 +5,12 @@
 <h1 align="center">Prism AgentDock</h1>
 
 <p align="center">
-  <strong>A local-first multi-agent workspace where you customize each AI agent's personality, working style, model, memory, and tool permissions — and collaborate through one-click handoffs or supervised group chats.</strong>
+  <strong>Create assistants with their own personalities, give each one a job and work through a shared plan in group chat.</strong>
 </p>
 
 <p align="center">
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-blue.svg" /></a>
-  <img alt="Version: v0.2.0" src="https://img.shields.io/badge/Version-v0.2.0-purple" />
+  <img alt="Version: v0.3.0" src="https://img.shields.io/badge/Version-v0.3.0-purple" />
   <img alt="Languages: 8" src="https://img.shields.io/badge/Languages-8%20(English%20default)-teal" />
   <img alt="Platform: Windows x64 Preview" src="https://img.shields.io/badge/Platform-Windows%20x64%20(Preview)-informational" />
   <img alt="Node: >=24" src="https://img.shields.io/badge/Node-%3E%3D24-brightgreen" />
@@ -20,6 +20,12 @@
 
 ## Highlights
 
+- **Plan a project together**
+  - Choose **New team**, pick at least two assistants, then select **Plan the work**. For an open discussion, choose **Just chat**. You can also add a plan to an existing group.
+  - Describe the result you want. Start with a suggested plan or change the assignments, role names, tasks and order. Plans contain 2–12 steps. The same assistant can take different roles in different projects.
+  - For example, Mina suggests two approaches to a launch announcement, Kai writes a draft, Zoe checks the claims, and Kai revises it. With two people, the lead also checks the draft. Checkers can only use the tools you previously enabled for them.
+  - **Save plan** makes no model calls. **Start first step** runs one assignment. Add notes between steps or use **View plan** to preview the next request, edit assignments or run the remaining steps. Each step sends the plan and relevant chat to its assigned model and may incur charges. A step can make extra calls when using tools.
+  - The team receives the earlier results unless you exclude them. If the required work exceeds the available space, the step stops. A stopped or failed step stays pending. Changing the goal restarts progress. Editing a step keeps the completed steps before it. Saving a team template copies its plan without copying messages or progress.
 - **Customizable Agent Personas & Working Styles**
   - Clean separation between API connections, model configs, persona templates, versioned agents, and conversation snapshots. One API connection supports multiple models, and you can duplicate an agent in one click to spin up specialized roles (e.g., Researcher, Designer, Reviewer).
   - Editing an agent creates an immutable revision (`v1 -> v2`); existing conversations stay pinned to their snapshot until you explicitly apply the new version.
@@ -59,9 +65,17 @@ Built-in presets (all base URLs are editable, and any compatible custom endpoint
 
 ## Quick Start
 
+### Windows folder preview
+
+For the local v0.3.0 preview, extract `release/PrismAgentDock-0.3.0-x64.zip` into a new writable folder and use `Launch.cmd`. It starts with a separate profile in that folder. Opening the unpacked EXE directly uses the installed profile. The packaged service passed isolated team plan checks in demo mode. The Windows interface and launcher still need a manual check.
+
+Opening an existing workspace creates a backup before upgrading to database version 7. You can recover chats under **Settings → Data**. To use v0.2.2 again, import the pre-upgrade v6 backup into a separate v0.2.2 profile. Later edits stay in the v0.3.0 workspace.
+
+**Group chat in v0.2.2** picks the longest matching member name at each `@` and keeps the order of first mentions. Usage counts each relay turn once. Logs show the speaker recorded at the time of the turn. Older turns without a stored speaker show a dash.
+
 ### Option 1: Windows Portable Executable (No Setup Required)
 
-1. Download `PrismAgentDock-Portable-0.2.0-x64.exe` from the **[Releases](../../releases)** page.
+1. Choose a Windows portable EXE from [Releases](../../releases), or use the local `Prism AgentDock.exe` after building with `npm run dist:portable`.
 2. Place it in any writable folder and double-click to launch — no Node.js or terminal required.
 3. Conversations, agents, memories, and backups are stored locally in a sibling `user-data/` directory. Closing the window minimizes to the system tray; right-click the tray icon and choose **Quit** to exit completely.
 
@@ -118,9 +132,12 @@ npm run dist:win       # Build Windows NSIS installer
 
 - **Cloud Inference Boundary**: When calling a cloud provider, the active agent's persona, context messages, selected memories, handoff cards, and tool outputs are sent directly to your configured Base URL.
 - **Local Tool Sandboxing**: File tools are restricted to directories you explicitly approve in the **Tools** page (canonical path check prevents traversal; executable extensions like `.exe/.ps1/.bat` cannot be written). Web Fetch blocks loopback and private network addresses to prevent SSRF.
-- **v0.2.0 Preview Status**:
+- **v0.3.0 Preview Status**
   - Defaults to English with built-in 8-language switching (`English`, `简体中文`, `繁體中文`, `Français`, `日本語`, `한국어`, `Español`, `Deutsch`).
-  - Desktop packaging is currently verified on Windows x64; macOS/Linux users can run the full web app locally via `npm run dev`.
+    - Use **Preview what’s sent** to see the next model request locally. In a group the preview covers the first speaker. Later calls may include new messages or tool output.
+  - Tool definitions and earlier tool results count toward the estimated input limit. Expand **Model requests** on a tool-assisted reply for per-request estimates and usage. A failed follow-up can leave an incomplete subtotal.
+  - **AI summarize handoff** opens a comparison. Choose **Use summary** to replace the draft, or cancel to keep your text. A summary must fit the input budget. Direct handoff accepts up to 60,000 characters of content and 500 characters of task instructions.
+  - Desktop packaging targets Windows x64; macOS/Linux users can run the full web app locally via `npm run dev`.
   - Real cloud API verification has focused on DeepSeek; broader real-API testing across OpenAI, Anthropic, Gemini, Qwen, and third-party MCP servers is ongoing.
 
 ---

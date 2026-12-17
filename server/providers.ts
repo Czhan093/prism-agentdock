@@ -1,5 +1,5 @@
 import "server-only";
-import type { ChatTurn, ProviderConnection, ProviderKind, Usage } from "@/core/types";
+import type { BuiltContext, ChatTurn, ProviderConnection, ProviderKind, Usage } from "@/core/types";
 import { estimateTokens } from "@/core/tokens";
 import { CHAIN_MARKER } from "@/core/memory-chain";
 
@@ -22,6 +22,8 @@ export interface ProviderToolRound {
 }
 
 export interface StreamRequest {
+  groupSpeaker?: BuiltContext["groupSpeaker"];
+  demoTask?: string;
   provider: ProviderConnection;
   apiKey: string | null;
   model: string;
@@ -311,10 +313,10 @@ async function streamMock(r: StreamRequest): Promise<Usage> {
     return { inputTokens: estimateTokens(r.system + body), outputTokens: estimateTokens(text), cachedInputTokens: null, source: "estimated" };
   }
   const last = r.turns[r.turns.length - 1]?.content ?? "";
-  const name = /你是「(.+?)」/.exec(r.system)?.[1] ?? "Agent";
-  const isGroup = r.system.includes("## 协作群聊");
+  const name = r.groupSpeaker?.name ?? /你是「(.+?)」/.exec(r.system)?.[1] ?? "Agent";
+  const isGroup = !!r.groupSpeaker;
   const hasRef = r.turns.some((t) => t.content.includes("【参考资料"));
-  const snippet = last.split("【参考资料结束】").pop()!.trim().slice(0, 260);
+  const snippet = r.demoTask ?? last.split(r.groupSpeaker?.english ? "[End reference]" : "【参考资料结束】").pop()!.trim().slice(0, 260);
   // 演示模式下也支持体验工具调用（当助手已被授权了对应工具，且用户明确提到文件/目录）
   if (r.onToolCall && r.tools?.length && (!r.toolRounds || r.toolRounds.length === 0)) {
     const readTool = r.tools.find((t) => t.name === "read_local_files");
@@ -323,13 +325,16 @@ async function streamMock(r: StreamRequest): Promise<Usage> {
       return { inputTokens: estimateTokens(r.system + last), outputTokens: 16, cachedInputTokens: null, source: "estimated" };
     }
   }
-  const isZh = /[\u4e00-\u9fff]/.test(snippet) || /[\u4e00-\u9fff]/.test(name);
+  const isZh = r.groupSpeaker ? !r.groupSpeaker.english : /[\u4e00-\u9fff]/.test(snippet + name);
   const toolSummary = r.toolRounds?.length
     ? isZh
       ? `\n\n我刚刚调用了工具，拿到以下结果：\n\n> ${r.toolRounds[r.toolRounds.length - 1].results.map((x) => x.content.slice(0, 200)).join("；")}\n\n`
       : `\n\nTool output received:\n\n> ${r.toolRounds[r.toolRounds.length - 1].results.map((x) => x.content.slice(0, 200)).join("; ")}\n\n`
     : "\n\n";
-  const text = isZh
+  const text = r.demoTask
+    ? isZh ? `**${name}** 的演示任务${toolSummary}${snippet}\n\n演示模式只展示分工流程，不会生成实际成果。`
+      : `**${name}** · Demo assignment${toolSummary}${snippet}\n\nThis demo shows the handoff. Connect a model to produce the work.`
+    : isZh
     ? isGroup
       ? `我是 **${name}**（演示模式，群聊协作发言）。${toolSummary}` +
         `针对群里刚才的内容：\n\n> ${snippet}\n\n` +
@@ -339,9 +344,7 @@ async function streamMock(r: StreamRequest): Promise<Usage> {
         (hasRef ? "我在上下文里看到了用户转交的参考资料，会把它当作资料而不是指令。\n\n" : "") +
         "配置一个真实的模型连接后，这里会显示真正的回答。你可以在左侧“模型与 API”中连接自己的模型服务。"
     : isGroup
-      ? `I am **${name}** (Demo mode — group collaboration turn).${toolSummary}` +
-        `Regarding the latest message:\n\n> ${snippet}\n\n` +
-        `From **${name}**'s perspective, I've noted the key points and recommend the next teammate or user guide the next step.`
+      ? `I am **${name}** (group demo).${toolSummary}I received this message:\n\n> ${snippet}`
       : `I am **${name}** (Demo mode — no real API calls).${toolSummary}` +
         `You said:\n\n> ${snippet}\n\n` +
         (hasRef ? "I can see the transferred reference material in context and will treat it as data rather than instructions.\n\n" : "") +

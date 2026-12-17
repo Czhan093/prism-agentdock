@@ -5,9 +5,12 @@ import type { Conversation, Memory, Message } from "@/core/types";
 import { api } from "@/lib/api";
 import { useStore } from "@/lib/store";
 import { useI18n } from "@/lib/i18n";
+import { ContextInspector, RequestDetails } from "./ContextInspector";
+import { PlanSummary, TeamPlanControls } from "./TeamPlan";
+import type { PlanRequest } from "@/core/types";
 import { Markdown } from "./Markdown";
 import { KeyInput, needsKey } from "./KeyPrompt";
-import { DEFAULT_INPUT_BUDGET, parseMentions, requiredInputTokens } from "@/core/context";
+import { parseMentions, requiredInputTokens } from "@/core/context";
 import { memoryOn } from "@/core/memory-chain";
 import { ConversationMemoryPanel, MemoryChainNote, MemoryStatusButton, useConversationMemory } from "./ConversationMemory";
 import { Avatar, Button, IconButton, Input, TextArea, cx } from "./ui";
@@ -88,7 +91,13 @@ export function ChatView({ conv }: { conv: Conversation }) {
               </button>
             </div>
           )}
-          {list && list.length === 0 && <Empty conv={conv} />}
+          {list && list.length === 0 && (conv.teamPlan ? (
+            <div className="mb-10">
+              <h2 className="mb-2 text-xl font-semibold">{t("plan.title")}</h2>
+              <PlanSummary conv={conv} complete={0} />
+              <p className="mt-3 text-xs leading-relaxed text-muted">{t("plan.notice")}</p>
+            </div>
+          ) : <Empty conv={conv} />)}
           <div className="space-y-8">
             {list?.map((m) => (
               <MessageItem key={m.id} m={m} conv={conv} followed={list.some((x) => x.role === "user" && x.sequence > m.sequence)} summarizedTo={summarizedTo} onContextChange={() => void memory.reload()} />
@@ -195,7 +204,7 @@ function GroupHeader({
     setSaving(true);
     try {
       await api("/api/group-templates", {
-        body: { name: tplName.trim(), goal: conv.groupGoal, agentIds: conv.participants.map((p) => p.agentId) },
+        body: { name: tplName.trim(), goal: conv.groupGoal, agentIds: conv.participants.map((p) => p.agentId), steps: conv.teamPlan?.steps },
       });
       await refresh();
       setPanel("none");
@@ -212,7 +221,7 @@ function GroupHeader({
   return (
     <div className="mb-6 rounded-2xl bg-white/85 px-4 py-3 ring-1 ring-black/6 animate-fade">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-[11px] font-medium uppercase tracking-wider text-faint">{t("chat.collabOrder")}</span>
+        <span className="text-[11px] font-medium uppercase tracking-wider text-muted">{conv.teamPlan ? conv.title : t("chat.collabOrder")}</span>
         {conv.participants.map((p, idx) => {
           const speaking = busy && progress?.speakerName === p.snapshot.name;
           return (
@@ -223,7 +232,7 @@ function GroupHeader({
                 speaking ? "bg-ink text-white shadow-sm" : "bg-hover/80 text-ink"
               )}
             >
-              <span className="text-[10px] opacity-60">{idx + 1}</span>
+              {!conv.teamPlan && <span className="text-[10px] opacity-60">{idx + 1}</span>}
               <span className="size-1.5 rounded-full" style={{ background: speaking ? "#fff" : p.snapshot.color }} />
               <span className="font-medium">{p.snapshot.name}</span>
               {p.snapshot.tools?.enabled && p.snapshot.tools.allowedIds.length > 0 && (
@@ -253,6 +262,7 @@ function GroupHeader({
           <button
             type="button"
             onClick={() => togglePanel("goal")}
+            hidden={!!conv.teamPlan}
             className={cx("press inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs cursor-pointer", panel === "goal" ? "bg-hover text-ink font-medium" : "text-muted hover:bg-hover hover:text-ink")}
           >
             <Target size={12} /> {conv.groupGoal ? t("chat.goal") : t("chat.setGoal")}
@@ -267,7 +277,7 @@ function GroupHeader({
         </span>
       </div>
 
-      {panel === "none" && conv.groupGoal && <p className="mt-2 whitespace-pre-wrap text-xs leading-relaxed text-muted">{conv.groupGoal}</p>}
+      {panel === "none" && conv.groupGoal && <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-relaxed text-ink">{conv.groupGoal}</p>}
 
       {panel === "goal" && (
         <div className="mt-3 space-y-2 border-t border-line pt-3 animate-fade">
@@ -497,6 +507,9 @@ function MessageItem({ m, conv, followed, summarizedTo, onContextChange }: { m: 
       <div className="mb-2 flex items-center gap-2">
         <Avatar name={speaker.name} color={speaker.color} size={22} />
         <span className="text-[13px] font-medium">{speaker.name}</span>
+        {m.meta.planStep && <span title={m.meta.planStep.task} className="truncate rounded-full bg-hover px-2.5 py-1 text-xs text-muted">
+          {m.meta.planStep.index + 1} · {m.meta.planStep.role}
+        </span>}
       </div>
       {m.meta.toolCalls && m.meta.toolCalls.length > 0 && (
         <div className="mb-2.5 space-y-1.5">
@@ -554,9 +567,10 @@ function MessageItem({ m, conv, followed, summarizedTo, onContextChange }: { m: 
           ))}
         </div>
       ) : null}
+      {!!m.meta.requests?.length && (m.meta.requests.length > 1 || !!m.meta.toolCalls?.length) && <RequestDetails requests={m.meta.requests} />}
       {m.status === "error" && <p className="mt-2 text-sm text-red-600">{m.meta.error}</p>}
       {!streaming && (
-        <div className="mt-2 flex items-center gap-1 text-xs text-faint">
+        <div className="mt-2 flex flex-wrap items-center gap-1 text-xs text-faint">
           {m.status === "cancelled" && <span className="mr-2">{t("chat.statusCancelled")}</span>}
           {m.status === "interrupted" && (
             <span className="mr-2 text-amber-600">
@@ -567,7 +581,8 @@ function MessageItem({ m, conv, followed, summarizedTo, onContextChange }: { m: 
           {u && (
             <span title={u.source === "actual" ? t("chat.usageActualTitle") : u.source === "estimated" ? t("chat.usageEstimatedTitle") : t("chat.usageUnknownTitle")}>
               · {u.inputTokens ?? "?"} → {u.outputTokens ?? "?"} tokens
-              {u.source !== "actual" && (u.source === "estimated" ? t("chat.usageEstimatedTag") : t("chat.usageUnknownTag"))}
+              {u.source !== "actual" && (u.source === "estimated" ? t("chat.usageEstimatedTag") :
+                (m.meta.requests?.length ?? 0) > 1 ? " · " + t("context.partial") : t("chat.usageUnknownTag"))}
               {!!u.cachedInputTokens && t("chat.usageCached", { count: u.cachedInputTokens })}
             </span>
           )}
@@ -622,10 +637,10 @@ function Composer({
   progress?: { step: number; total: number; speakerName: string; speakerColor: string };
   memory: ReturnType<typeof useConversationMemory>;
   onSend: (t: string, mem: string[], speakerAgentIds?: string[]) => void;
-  onGroupTurn: (opts: { speakerAgentIds?: string[]; rounds?: number; instruction?: string }) => void;
+  onGroupTurn: (opts: { speakerAgentIds?: string[]; rounds?: number; instruction?: string; plan?: PlanRequest }) => void;
   onStop: () => void;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const isGroup = conv.kind === "group";
   const memoryPanel = useStore((s) => s.memoryPanelFor === conv.id);
   const setMemoryPanel = useStore((s) => s.setMemoryPanel);
@@ -636,13 +651,20 @@ function Composer({
   const setText = (val: string) => setDraft(conv.id, { text: val });
   const setMems = (fn: (m: Memory[]) => Memory[]) => setDraft(conv.id, { memories: fn(useStore.getState().drafts[conv.id]?.memories ?? []) });
   const [picker, setPicker] = useState(false);
-  const [groupSendMode, setGroupSendMode] = useState<"all" | "note">("all");
+  const [groupSendMode, setGroupSendMode] = useState<"all" | "note">(conv.teamPlan ? "note" : "all");
+  useEffect(() => { setGroupSendMode(conv.teamPlan ? "note" : "all"); }, [conv.teamPlan?.id]);
   const [rounds, setRounds] = useState<1 | 2 | 3>(1);
   const ref = useRef<HTMLTextAreaElement>(null);
   const providers = useStore((s) => s.providers);
   const history = useStore((s) => s.messages[conv.id]);
 
-  const missingProviders = useMemo(() => {
+  const mentions = useMemo(() => (isGroup ? parseMentions(text, conv.participants) : []), [isGroup, text, conv.participants]);
+  const speakers = useMemo(() => {
+    if (!isGroup) return [];
+    if (!mentions.length) return groupSendMode === "all" ? conv.participants : [];
+    return mentions.map(id => conv.participants.find(p => p.agentId === id)!);
+  }, [isGroup, mentions, groupSendMode, conv.participants]);
+  const allMissing = useMemo(() => {
     const ids = isGroup
       ? [...new Set(conv.participants.map((p) => p.snapshot.providerId))]
       : [conv.snapshot.providerId];
@@ -650,12 +672,19 @@ function Composer({
       .map((id) => providers.find((p) => p.id === id))
       .filter((p): p is NonNullable<typeof p> => !!p && needsKey(p));
   }, [isGroup, conv.participants, conv.snapshot.providerId, providers]);
+  const missingProviders = isGroup ? allMissing.filter(p => speakers.some(s => s.snapshot.providerId === p.id)) : allMissing;
   const keyMissing = missingProviders.length > 0;
 
-  const need = useMemo(() => requiredInputTokens(conv.snapshot, history ?? [], mems, text), [conv.snapshot, history, mems, text]);
-  const overBudget = need > DEFAULT_INPUT_BUDGET;
-  const mentions = useMemo(() => (isGroup ? parseMentions(text, conv.participants) : []), [isGroup, text, conv.participants]);
-  const blocked = (isGroup && groupSendMode === "note" && mentions.length === 0 ? false : keyMissing) || overBudget;
+  const inputBudget = useStore(s => s.inputBudget);
+  const first = speakers[0];
+  const need = useMemo(() => {
+    if (!isGroup) return requiredInputTokens(conv.snapshot, history ?? [], mems, text);
+    if (!first) return 0;
+    return requiredInputTokens(first.snapshot, history ?? [], mems.filter(m => m.scope === "workspace" || m.agentId === first.agentId), text,
+      { speaker: first, participants: conv.participants, goal: conv.groupGoal, english: !locale.startsWith("zh") });
+  }, [isGroup, first, conv, history, mems, text, locale]);
+  const overBudget = need > inputBudget;
+  const blocked = keyMissing || overBudget;
 
   useEffect(() => {
     ref.current?.focus();
@@ -668,8 +697,7 @@ function Composer({
     const trimmed = text.trim();
     if (!trimmed || busy || blocked) return;
     if (isGroup) {
-      const speakers = mentions.length > 0 ? mentions : groupSendMode === "all" ? conv.participants.map((p) => p.agentId) : [];
-      onSend(trimmed, mems.map((m) => m.id), speakers);
+      onSend(trimmed, mems.map((m) => m.id), speakers.map(p => p.agentId));
     } else {
       onSend(trimmed, mems.map((m) => m.id));
     }
@@ -705,14 +733,17 @@ function Composer({
             <KeyInput provider={prov} />
           </div>
         ))}
-        {!keyMissing && need > DEFAULT_INPUT_BUDGET * 0.7 && (
+        {!keyMissing && need > inputBudget * 0.7 && (
           <div className={cx("mb-2 rounded-2xl px-4 py-2 text-[12px] animate-fade", overBudget ? "bg-red-50 text-red-700" : "bg-hover/70 text-muted")}>
-            {t("chat.budgetPrefix", { need: need.toLocaleString(), budget: DEFAULT_INPUT_BUDGET.toLocaleString() })}
+            {t("chat.budgetPrefix", { need: need.toLocaleString(), budget: inputBudget.toLocaleString() })}
             {overBudget ? t("chat.budgetOver") : t("chat.budgetNear")}
           </div>
         )}
 
-        {isGroup && (
+        {isGroup && !busy && conv.teamPlan && (
+          <TeamPlanControls conv={conv} busy={busy} unsent={!!text.trim() || mems.length > 0} run={plan => onGroupTurn({ plan })} />
+        )}
+        {isGroup && (busy || !conv.teamPlan) && (
           <div className="mb-2 flex flex-wrap items-center gap-1.5 rounded-2xl bg-white/90 px-3 py-2 ring-1 ring-black/8 shadow-[0_2px_10px_-4px_rgba(0,0,0,0.08)]">
             {busy ? (
               <>
@@ -728,7 +759,7 @@ function Composer({
               </>
             ) : (
               <>
-                <span className="text-[11px] font-medium text-faint">{t("chat.supervisedRelay")}</span>
+                <TeamPlanControls conv={conv} busy={busy} unsent={!!text.trim()} run={plan => onGroupTurn({ plan })} />
                 <div className="inline-flex items-center rounded-full bg-hover/80 p-0.5 text-xs">
                   {([1, 2, 3] as const).map((r) => (
                     <button
@@ -744,7 +775,7 @@ function Composer({
                 <Button
                   variant="primary"
                   className="h-7 px-3 text-xs"
-                  disabled={keyMissing}
+                  disabled={allMissing.length > 0}
                   onClick={() => onGroupTurn({ rounds })}
                   title={t("chat.runRoundsTitle")}
                 >
@@ -756,7 +787,7 @@ function Composer({
                   <button
                     key={p.agentId}
                     type="button"
-                    disabled={keyMissing}
+                    disabled={allMissing.some(provider => provider.id === p.snapshot.providerId)}
                     onClick={() => onGroupTurn({ speakerAgentIds: [p.agentId] })}
                     title={t("chat.callOnTitle", { name: p.snapshot.name })}
                     className="press inline-flex items-center gap-1.5 rounded-full bg-hover/70 px-2.5 py-1 text-xs text-ink hover:bg-hover disabled:opacity-40 cursor-pointer"
@@ -776,7 +807,7 @@ function Composer({
             data-composer
             rows={1}
             value={text}
-            placeholder={isGroup ? t("chat.composerPlaceholderGroup") : t("chat.composerPlaceholderDirect", { name: conv.snapshot.name })}
+            placeholder={conv.teamPlan ? t("plan.note") : isGroup ? t("chat.composerPlaceholderGroup") : t("chat.composerPlaceholderDirect", { name: conv.snapshot.name })}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -788,7 +819,7 @@ function Composer({
           />
           <div className="flex items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-1.5">
-              <Button
+              {(!conv.teamPlan || first) && <Button
                 variant="quiet"
                 onClick={() => {
                   setMemoryPanel(null);
@@ -797,7 +828,11 @@ function Composer({
                 className={cx(picker && "text-ink bg-hover")}
               >
                 <Brain size={14} /> {t("chat.memoryBtn")}
-              </Button>
+              </Button>}
+              {!busy && (!isGroup || first) && (
+                <ContextInspector key={conv.id} id={conv.id} content={text} memoryIds={mems.map(m => m.id)}
+                  speakerId={first?.agentId} />
+              )}
               {!isGroup ? (
                 <MemoryStatusButton conv={conv} open={memoryPanel} onToggle={() => setMemoryPanel(memoryPanel ? null : conv.id)} />
               ) : (
@@ -840,6 +875,7 @@ function Composer({
               onClick={busy ? onStop : submit}
               disabled={!busy && (!text.trim() || blocked)}
               title={!busy && keyMissing ? t("chat.sendBlockedKey") : !busy && overBudget ? t("chat.sendBlockedBudget") : undefined}
+              data-stop-generation={busy || undefined}
               aria-label={busy ? t("chat.stopGeneration") : t("chat.send")}
               className={cx(
                 "press grid size-9 shrink-0 place-items-center rounded-full cursor-pointer disabled:cursor-default",
